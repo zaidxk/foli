@@ -1,4 +1,4 @@
-import { PluginSettingTab, Setting } from "obsidian";
+import { PluginSettingTab, Setting, type ToggleComponent } from "obsidian";
 import type Foli from "./main";
 import type { Box } from "./layout";
 export const defaults = {
@@ -47,7 +47,12 @@ export class Preferences extends PluginSettingTab {
   constructor(public plugin: Foli) {
     super(plugin.app, plugin);
   }
+  hide() {
+    this.plugin.editingPreferences = false;
+  }
   display() {
+    this.plugin.previewPreferences();
+    let glassToggle: ToggleComponent | undefined;
     const el = this.containerEl;
     el.empty();
     const p = this.plugin,
@@ -64,6 +69,12 @@ export class Preferences extends PluginSettingTab {
       const row = new Setting(el).setName(name).setDesc(desc);
       const v = s[key];
       const update = (value: unknown) => {
+        if (!s.glass && (key === "tint" || (key === "frost" && value))) {
+          s.glass = true;
+          glassToggle?.setValue(true);
+          p.changed("glass");
+        }
+        if (value === s[key]) return;
         Object.assign(s, { [key]: value });
         p.changed(key);
       };
@@ -75,22 +86,31 @@ export class Preferences extends PluginSettingTab {
             .onChange(update),
         );
       else if (range)
-        row.addSlider((c) =>
-          c
-            .setLimits(range[0], range[1], 1)
+        row.addSlider((c) => {
+          c.setLimits(range[0], range[1], 1)
             .setDynamicTooltip()
             .setValue(Number(v))
-            .onChange(update),
-        );
+            .onChange(update);
+          c.sliderEl.addEventListener("input", () =>
+            update(c.sliderEl.valueAsNumber),
+          );
+        });
       else if (typeof v === "boolean")
-        row.addToggle((c) => c.setValue(v).onChange(update));
+        row.addToggle((c) => {
+          if (key === "glass") glassToggle = c;
+          c.setValue(v).onChange(update);
+        });
       else
         row.addText((c) => {
           c.setValue(String(v));
+          if (key === "font") {
+            c.onChange((text) => update(text.trim()));
+            return;
+          }
           c.inputEl.onchange = () => {
             const text = c.getValue().trim();
             if (key === "port" && (!/^\d+$/.test(text) || +text > 65535)) {
-              c.setValue(String(v));
+              c.setValue(String(s[key]));
               return;
             }
             update(key === "port" ? +text : text);
@@ -98,13 +118,12 @@ export class Preferences extends PluginSettingTab {
         });
     }
     section("Capture");
-    field("mode", "Open on launch", "", [
-      "Fixed",
-      "Active",
-      "New",
-      "Daily",
-      "View",
-    ]);
+    field(
+      "mode",
+      "Open on launch",
+      "Capture changes apply the next time you show Foli.",
+      ["Fixed", "Active", "New", "Daily", "View"],
+    );
     field("note", "Fixed note");
     field("folder", "Folder for new notes");
     field("tasks", "Task inbox");
@@ -131,7 +150,7 @@ export class Preferences extends PluginSettingTab {
       "Dock on the nearest side",
       "Move away to tuck the window. Hover over its edge to reveal.",
     );
-    field("hide", "Hide on blur");
+    field("hide", "Hide on blur", "Only applies when Always on top is off.");
     field("hideTabs", "Hide tabs");
     field(
       "awake",
@@ -149,7 +168,7 @@ export class Preferences extends PluginSettingTab {
     field(
       "glass",
       "Translucent background",
-      "For a single Markdown pane on Mac.",
+      "For a single Markdown pane on Mac. Changing opacity or enabling frost turns this on.",
     );
     field("frost", "Frosted glass");
     field("tint", "Background opacity (%)", "", undefined, [0, 100]);

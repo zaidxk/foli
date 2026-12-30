@@ -40,6 +40,7 @@ export default class Foli extends Plugin {
   remote = bridge();
   helper: any;
   bw: any;
+  private appliedSpaces?: boolean;
   win?: Window;
   leaf?: WorkspaceLeaf;
   left?: WorkspaceLeaf;
@@ -48,6 +49,8 @@ export default class Foli extends Plugin {
   anchor?: Box;
   previous = "";
   hidden = false;
+  hiddenOnBlur = false;
+  editingPreferences = false;
   ghost = false;
   mini = false;
   tucked = false;
@@ -62,6 +65,7 @@ export default class Foli extends Plugin {
   settled = 0;
   saveTimer = 0;
 
+  capturePending = false;
   active?: TFile;
   run(fn: () => unknown) {
     this.queue = this.queue
@@ -146,12 +150,15 @@ export default class Foli extends Plugin {
       }
     });
   }
-  integrate() {
-    this.stopServer?.();
-    if (this.s.port)
-      this.stopServer = endpoint(this.s.port, () =>
-        this.run(() => this.toggle()),
-      );
+  integrate(key?: keyof typeof defaults) {
+    if (!key || key === "port") {
+      this.stopServer?.();
+      if (this.s.port)
+        this.stopServer = endpoint(this.s.port, () =>
+          this.run(() => this.toggle()),
+        );
+      if (key) return;
+    }
     this.clearKeys();
     const bind = (key: string, fn: () => unknown) => {
       if (!key) return;
@@ -200,30 +207,78 @@ export default class Foli extends Plugin {
   changed(key: keyof typeof defaults) {
     this.save();
     if (["port", "shortcut", "peek", "selection"].includes(key))
-      this.integrate();
-    if (!this.win) return;
+      this.integrate(key);
+    if (
+      key === "mode" ||
+      key === "context" ||
+      (key === "note" && this.s.mode === "Fixed") ||
+      (key === "view" && this.s.mode === "View")
+    )
+      this.capturePending = true;
+    if (!this.win || this.win.closed || !this.bw || this.bw.isDestroyed())
+      return;
+    if (key === "left" || key === "right") {
+      this.run(() =>
+        this[key]?.setViewState({ type: this.s[key], active: false }),
+      );
+    }
+    if (key === "snap" && this.s.snap) this.remember();
     if (key === "dock" && !this.s.dock && this.tucked && this.normal) {
       this.tucked = false;
       this.bw.setMinimumSize(260, 120);
       this.move(this.normal);
+      this.resize();
     }
     if (key === "panels" && this.s.panels)
       this.run(async () => {
+        if (!this.s.panels || !this.leaf) return;
         if (this.s.leftOpen && !this.left) await this.panel("left");
-        if (this.s.rightOpen && !this.right) await this.panel("right");
+        if (this.s.panels && this.s.rightOpen && !this.right)
+          await this.panel("right");
       });
     if (key === "dynamic" && !this.s.dynamic && this.anchor) {
       this.anchor.height = this.s.manual;
-      this.move(this.anchor);
+      if (!this.mini && !this.tucked) this.move(this.anchor);
+      else if (this.normal) this.normal.height = this.s.manual;
     }
     if (key === "panels" && !this.s.panels) {
       this.left?.detach();
       this.right?.detach();
       this.left = this.right = undefined;
     }
-    this.style();
-    this.toolbar();
-    this.resize();
+    if (["pin", "dynamic", "panels"].includes(key)) this.toolbar();
+    if (
+      [
+        "pin",
+        "spaces",
+        "awake",
+        "glass",
+        "frost",
+        "hideTabs",
+        "zen",
+        "preset",
+        "font",
+        "size",
+        "padding",
+        "radius",
+        "tint",
+      ].includes(key)
+    )
+      this.style(key);
+    if (
+      [
+        "dynamic",
+        "wide",
+        "panels",
+        "hideTabs",
+        "zen",
+        "preset",
+        "font",
+        "size",
+        "padding",
+      ].includes(key)
+    )
+      this.resize();
   }
   async note(raw: string) {
     const path = pathFor(raw),
@@ -442,9 +497,19 @@ export default class Foli extends Plugin {
     }
     this.setGhost(false);
     if (fresh || this.hidden) this.move(this.anchor!);
+    this.hiddenOnBlur = false;
     this.hidden = false;
-    if (target || fresh || s.reapply || s.mode === "Active" || s.mode === "New")
+    if (
+      target ||
+      fresh ||
+      this.capturePending ||
+      s.reapply ||
+      s.mode === "Active" ||
+      s.mode === "New"
+    ) {
       await this.capture(target ?? s.mode);
+      if (!target) this.capturePending = false;
+    }
     if (fresh && s.panels) {
       if (s.leftOpen) await this.panel("left");
       if (s.rightOpen) await this.panel("right");
@@ -455,6 +520,14 @@ export default class Foli extends Plugin {
     this.bw.focus();
     this.resize();
     if (this.leaf?.view instanceof MarkdownView) this.leaf.view.editor.focus();
+  }
+  previewPreferences() {
+    this.editingPreferences = true;
+    if (!this.hiddenOnBlur || !this.hidden || !this.bw || this.bw.isDestroyed())
+      return;
+    this.hiddenOnBlur = this.hidden = false;
+    this.bw.showInactive();
+    this.resize();
   }
   hide() {
     if (!this.bw || this.hidden) return;
@@ -492,6 +565,32 @@ export default class Foli extends Plugin {
     const bar = (this.bar = this.win!.document.body.createDiv({
       cls: "foli-bar",
     }));
+    // Native drags bypass DOM events. Handle presses delivered to the bar instead.
+    bar.onpointerdown = (event) => {
+      if (
+        event.button !== 0 ||
+        (event.target as Element).closest("button, span")
+      )
+        return;
+      const bw = this.bw;
+      const [x, y] = bw.getPosition();
+      bar.setPointerCapture(event.pointerId);
+      bar.onpointermove = (move) => {
+        if (
+          move.pointerId !== event.pointerId ||
+          !(move.buttons & 1) ||
+          bw.isDestroyed()
+        )
+          return;
+        bw.setPosition(
+          Math.round(x + move.screenX - event.screenX),
+          Math.round(y + move.screenY - event.screenY),
+        );
+      };
+      bar.onlostpointercapture = () => {
+        bar.onpointermove = null;
+      };
+    };
     const button = (
       icon: string,
       title: string,
@@ -556,7 +655,7 @@ export default class Foli extends Plugin {
     }
     this.toolbar();
   }
-  style() {
+  style(key?: keyof typeof defaults) {
     if (!this.bw || this.bw.isDestroyed() || !this.win) return;
     const body = this.win.document.body,
       s = this.s,
@@ -579,30 +678,41 @@ export default class Foli extends Plugin {
       font: s.font || "var(--font-text)",
     }))
       body.style.setProperty("--foli-" + k, v);
-    bw.setAlwaysOnTop(s.pin);
-    bw.setVisibleOnAllWorkspaces(s.spaces, { visibleOnFullScreen: s.spaces });
-    if (process.platform === "darwin") {
-      bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini);
-      bw.setBackgroundColor(
-        glass
-          ? "#00000000"
-          : this.win
-              .getComputedStyle(body)
-              .getPropertyValue("--background-primary")
-              .trim()
-              .match(/^#[a-f0-9]{6}$/i)?.[0] ||
-              (body.hasClass("theme-dark") ? "#202020" : "#ffffff"),
-      );
-      const native = this.helper?.surface(
-        bw.getNativeWindowHandle(),
-        glass,
-        s.frost,
-      );
-      if (!native) bw.setVibrancy(glass && s.frost ? "sidebar" : null);
+    if ((!key || key === "spaces") && this.appliedSpaces !== s.spaces) {
+      // Avoid hiding Obsidian and its Dock icon during macOS process conversion.
+      bw.setVisibleOnAllWorkspaces(s.spaces, {
+        visibleOnFullScreen: s.spaces,
+        skipTransformProcessType: true,
+      });
+      this.appliedSpaces = s.spaces;
     }
-    this.remote
-      .getCurrentWindow()
-      .webContents.setBackgroundThrottling?.(!s.awake);
+    if (!key || key === "pin" || key === "spaces") bw.setAlwaysOnTop(s.pin);
+    if (process.platform === "darwin") {
+      if (!key || key === "hideTabs")
+        bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini);
+      if (!key || key === "glass" || key === "frost" || key === "preset") {
+        bw.setBackgroundColor(
+          glass
+            ? "#00000000"
+            : this.win
+                .getComputedStyle(body)
+                .getPropertyValue("--background-primary")
+                .trim()
+                .match(/^#[a-f0-9]{6}$/i)?.[0] ||
+                (body.hasClass("theme-dark") ? "#202020" : "#ffffff"),
+        );
+        const native = this.helper?.surface(
+          bw.getNativeWindowHandle(),
+          glass,
+          s.frost,
+        );
+        if (!native) bw.setVibrancy(glass && s.frost ? "sidebar" : null);
+      }
+    }
+    if (!key || key === "awake")
+      this.remote
+        .getCurrentWindow()
+        .webContents.setBackgroundThrottling?.(!s.awake);
   }
   area() {
     return this.remote.screen.getDisplayMatching(this.bw.getBounds());
@@ -728,9 +838,19 @@ export default class Foli extends Plugin {
     };
     on("move", changed);
     on("resize", changed);
+    // Obsidian can rebuild popout body classes when focus changes.
+    on("focus", () => this.style("tint"));
     on("blur", () => {
-      if (this.s.hide && !this.ghost && !this.mini && !this.hidden) {
+      if (
+        !this.s.pin &&
+        this.s.hide &&
+        !this.editingPreferences &&
+        !this.ghost &&
+        !this.mini &&
+        !this.hidden
+      ) {
         this.previous = "";
+        this.hiddenOnBlur = true;
         this.hide();
       }
     });
@@ -746,6 +866,33 @@ export default class Foli extends Plugin {
         this.hide();
       }
     };
+    // Keep the content height measurable while making blank space editable.
+    const focusBlank = (event: MouseEvent) => {
+      const view = this.leaf?.view;
+      if (
+        event.button !== 0 ||
+        event.ctrlKey ||
+        !(view instanceof MarkdownView)
+      )
+        return;
+      const target = event.target as HTMLElement;
+      if (
+        !target.matches(".cm-scroller, .cm-sizer, .cm-contentContainer") ||
+        !view.containerEl.contains(target)
+      )
+        return;
+      const content = target.querySelector<HTMLElement>(
+        ".cm-content[contenteditable=true]",
+      );
+      if (!content || event.clientY < content.getBoundingClientRect().bottom)
+        return;
+      event.preventDefault();
+      const editor = view.editor;
+      const line = editor.lastLine();
+      editor.setCursor(line, editor.getLine(line).length);
+      editor.focus();
+    };
+    w.addEventListener("mousedown", focusBlank, true);
     w.addEventListener("keydown", key);
     const leave = () => {
       if (!this.s.dock || this.mini || this.hidden || this.tucked) return;
@@ -813,6 +960,7 @@ export default class Foli extends Plugin {
       window.clearTimeout(debounce);
       window.clearTimeout(dock);
       w.removeEventListener("unload", close);
+      w.removeEventListener("mousedown", focusBlank, true);
       w.removeEventListener("keydown", key);
       w.removeEventListener("mouseup", widths);
       w.document.body.removeEventListener("mouseleave", leave);
@@ -829,7 +977,9 @@ export default class Foli extends Plugin {
       this.remote
         .getCurrentWindow()
         .webContents.setBackgroundThrottling?.(true);
+    this.appliedSpaces = undefined;
     this.bw = this.leaf = this.win = this.left = this.right = undefined;
+    this.hiddenOnBlur = false;
     this.mini = this.hidden = this.ghost = this.tucked = false;
   }
   onunload() {

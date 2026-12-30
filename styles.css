@@ -88,11 +88,16 @@ body.foli
   gap: 2px;
   padding: 3px 9px;
   z-index: 30;
-  -webkit-app-region: drag;
   color: var(--foli-fg);
 }
 .foli:not(.foli-clean) .foli-bar {
   padding-left: 80px;
+}
+body.foli .foli-bar,
+body.foli .foli-bar .foli-drag {
+  -webkit-app-region: drag !important;
+  app-region: drag !important;
+  user-select: none;
 }
 .foli-drag {
   flex: 1;
@@ -102,7 +107,8 @@ body.foli
   padding: 5px;
   opacity: 0.28;
   color: inherit;
-  -webkit-app-region: no-drag;
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
   transition: opacity 140ms;
 }
 .foli-bar button.is-active {
@@ -129,7 +135,8 @@ body.foli
   letter-spacing: 0.03em;
 }
 .foli-mini .foli-bar span {
-  -webkit-app-region: no-drag;
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
   cursor: pointer;
 }
 .foli-mini .foli-bar button.clickable-icon {

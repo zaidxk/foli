@@ -55,7 +55,8 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
         name: /trust author|trust the author|trust this vault/i,
       })
       .first();
-    if (await trust.isVisible()) await trust.click();
+    if (!(await page.evaluate(() => !!window.app.plugins.plugins.foli)))
+      await trust.click({ timeout: 30000 });
     await page.waitForTimeout(1500);
 
     if (
@@ -72,6 +73,130 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       window.app.commands.executeCommandById("foli:toggle");
     });
     await page.waitForTimeout(1100);
+    await page.evaluate(() => window.app.plugins.plugins.foli.queue);
+    const scratchpad = app
+      .contexts()[0]
+      .pages()
+      .find((p) => p !== page);
+    await scratchpad.waitForSelector(".foli-drag");
+    const regions = await scratchpad.evaluate(() =>
+      [".foli-drag", ".foli-bar button", ".cm-scroller"].map(
+        (selector) =>
+          getComputedStyle(document.querySelector(selector)).webkitAppRegion,
+      ),
+    );
+    if (
+      regions[0] !== "drag" ||
+      regions[1] !== "no-drag" ||
+      regions[2] === "drag"
+    )
+      throw Error("Incorrect drag regions: " + regions);
+    await page.evaluate(() => {
+      window.app.plugins.plugins.foli.leaf.view.editor.setValue("");
+    });
+    await scratchpad.mouse.click(200, 140);
+    await scratchpad.keyboard.type("abc");
+    await scratchpad.mouse.click(23, 46);
+    await scratchpad.keyboard.type("X");
+    await scratchpad.mouse.click(200, 140);
+    await scratchpad.keyboard.type("Z");
+    const typed = await page.evaluate(() =>
+      window.app.plugins.plugins.foli.leaf.view.editor.getValue(),
+    );
+    if (typed !== "XabcZ") throw Error("Click-to-edit failed: " + typed);
+    const position = () =>
+      page.evaluate(() => window.app.plugins.plugins.foli.bw.getPosition());
+    const [x, y] = await position();
+    await scratchpad.mouse.move(200, 15);
+    await scratchpad.mouse.down();
+    await scratchpad.mouse.move(248, 47);
+    await scratchpad.mouse.up();
+    await page.waitForTimeout(450);
+    const [movedX, movedY] = await position();
+    await page.bringToFront();
+    if (movedX === x || movedY === y)
+      throw Error("Toolbar drag did not move the popout");
+    await page.evaluate(async () => {
+      const { setting, plugins } = window.app;
+      const p = plugins.plugins.foli;
+      await p.queue;
+      const original = p.win;
+      p.s.hide = true;
+      const main = p.remote.getCurrentWindow();
+      main.focus();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!main.isFocused()) throw Error("Obsidian did not receive test focus");
+      if (!p.bw.isAlwaysOnTop() || !p.bw.isVisible() || p.hidden)
+        throw Error("Pinned Foli disappeared when Obsidian gained focus");
+      p.flip("pin");
+      p.s.glass = false;
+      p.s.preset = "Native";
+      p.style();
+      p.bw.emit("blur");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!p.hidden || p.bw.isAlwaysOnTop())
+        throw Error("Unpinned hide on blur failed");
+      setting.open();
+      setting.openTabById("foli");
+      const toggle = document.querySelector(
+        ".vertical-tab-content .checkbox-container",
+      );
+      toggle.click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!(await p.loadData()).reapply)
+        throw Error("Setting failed to persist");
+      toggle.click();
+      const body = p.win.document.body;
+      const row = (label) =>
+        [...document.querySelectorAll(".setting-item")].find(
+          (el) => el.querySelector(".setting-item-name")?.textContent === label,
+        );
+      const size = row("Text size").querySelector("input");
+      const font = row("Font family").querySelector("input");
+      const change = (input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      const opacity = row("Background opacity (%)").querySelector("input");
+      const background = () =>
+        p.win.getComputedStyle(body.querySelector(".app-container"))
+          .backgroundColor;
+      for (const value of [27, 68, 30]) {
+        opacity.value = String(value);
+        opacity.dispatchEvent(new Event("input", { bubbles: true }));
+        if (!p.s.glass || !background().includes(String(value / 100)))
+          throw Error("Live opacity failed: " + background());
+      }
+      const frost = row("Frosted glass").querySelector(".checkbox-container");
+      frost.click();
+      if (!p.s.frost) throw Error("Frost failed");
+      frost.click();
+      const style = row("Style").querySelector("select");
+      change(style, "Paper");
+      if (
+        body.dataset.foli !== "Paper" ||
+        p.hidden ||
+        p.win !== original ||
+        !p.bw.isVisible()
+      )
+        throw Error("Live preview lost the open window");
+      change(style, "Glass");
+      p.s.hide = false;
+      p.flip("pin");
+      change(size, "20");
+      change(font, "Georgia");
+      if (
+        body.style.getPropertyValue("--foli-size") !== "20px" ||
+        body.style.getPropertyValue("--foli-font") !== "Georgia"
+      )
+        throw Error("Live typography failed");
+      change(size, "16");
+      change(font, "");
+      setting.close();
+      p.bw.focus();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
     const result = await page.evaluate(async () => {
       const p = window.app.plugins.plugins.foli,
         wait = (n = 650) => new Promise((r) => setTimeout(r, n));
@@ -87,6 +212,11 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
           p.win.document.body.className.includes("foli-glass"),
         ];
       };
+      const waitHeight = async (height) => {
+        for (let i = 0; i < 40 && p.bw.getBounds().height !== height; i++)
+          await wait(100);
+      };
+      await waitHeight(220);
       log("open");
       results.bg = [
         p.win.getComputedStyle(p.win.document.querySelector(".app-container"))
@@ -106,10 +236,12 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       p.style();
 
       p.leaf.view.editor.setValue("A quiet place to think.\n".repeat(32));
-      await wait(1000);
+      for (let i = 0; i < 30 && p.bw.getBounds().height <= 220; i++)
+        await wait(100);
       log("long");
       p.leaf.view.editor.setValue("A quiet place to think.");
       await wait(900);
+      await waitHeight(220);
       log("short");
       p.flip("dynamic");
       await wait(300);
@@ -118,6 +250,7 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       log("manual");
       p.flip("dynamic");
       await wait(1100);
+      await waitHeight(220);
       log("fit");
       p.flip("dynamic");
       await wait();
@@ -169,6 +302,10 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       return results;
     });
     console.log("Checked", Object.keys(result).join(", "));
+    console.log(result.bg, result.layers);
+    console.log(
+      Object.entries(result).map(([k, v]) => [k, v[0]?.height, v[0]?.width]),
+    );
     const pop = app
       .contexts()[0]
       .pages()
@@ -177,22 +314,24 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       await pop.screenshot({
         omitBackground: true,
         path: root + "/foli.png",
-        timeout: 2000,
+        timeout: 10000,
       });
     console.log(root);
     const assert = require("node:assert/strict");
     const h = (k) => result[k][0].height;
     assert(
       result.layers.some(
-        ([name, color]) => name === "app-container" && color.includes("0.3"),
+        ([name, color]) =>
+          String(name).split(" ").includes("app-container") &&
+          color.includes("0.3"),
       ),
     );
-    assert.equal(h("open"), 220);
+    assert.equal(h("open"), 220, "open");
     assert(h("long") > 220);
-    assert.equal(h("short"), 220);
+    assert.equal(h("short"), 220, "short");
     assert.equal(h("manual"), 370);
     assert.equal(h("restore"), 370);
-    assert.equal(h("fit"), 220);
+    assert.equal(h("fit"), 220, "fit");
     assert.equal(h("mini"), 42);
     assert(result.hidden[3] && !result.shown[3]);
     assert(result.new[2] !== result.next[2]);
@@ -208,6 +347,6 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     child.kill("SIGKILL");
   }
 })().catch((e) => {
-  console.error(e.message);
+  console.error(e.stack);
   process.exitCode = 1;
 });
