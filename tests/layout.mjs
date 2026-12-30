@@ -25,3 +25,13 @@ test("shrinking a tall upper window keeps its top edge", () => {
   const tall = { ...b, y: 133, height: 759 };
   assert.equal(fit(a, tall, 80, 100, false).y, tall.y);
 });
+
+test("delayed layout events must match both dimensions and the settling deadline", async () => {
+  const { matchesResize } = await import("../src/layout.ts");
+  const request = { ...b, until: 600 };
+  assert(matchesResize(request, b, 250));
+  assert(!matchesResize(request, { ...b, width: b.width + 1 }, 250));
+  assert(!matchesResize(request, { ...b, height: b.height + 1 }, 250));
+  assert(!matchesResize(request, b, 601));
+  assert(!matchesResize(undefined, b, 0));
+});

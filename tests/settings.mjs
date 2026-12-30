@@ -92,6 +92,7 @@ test("panel changes update the open side without moving focus", async () => {
 test("changing shortcuts leaves the local toggle server running", () => {
   const p = new plugin.exports.default();
   p.save = () => {};
+  p.helper = { selection() {} };
   let stops = 0;
   p.stopServer = () => stops++;
   const registered = new Set();
@@ -172,7 +173,7 @@ test("live appearance and window preferences reach the popout", () => {
   }
   p.style();
   p.style();
-  assert.equal(spaces, false);
+  assert.equal(spaces, process.platform === "win32" ? undefined : false);
   assert.equal(throttling, false);
   assert(classes.has("foli-zen"));
   assert(!classes.has("foli-clean"));
@@ -282,6 +283,27 @@ test("window actions fit, center, change text, and toggle transparency", () => {
   assert.deepEqual(changed, ["size", "size", "size", "glass"]);
 });
 
+test("turning off automatic height keeps the current window during a resize", () => {
+  const p = new plugin.exports.default();
+  const bounds = { x: 100, y: 100, width: 480, height: 360 };
+  p.win = { closed: false };
+  p.bw = { isDestroyed: () => false, getBounds: () => bounds };
+  p.area = () => ({
+    id: 7,
+    workArea: { x: 0, y: 0, width: 1200, height: 800 },
+  });
+  p.save = p.toolbar = p.resize = () => {};
+  p.s.dynamic = true;
+  p.s.manual = 200;
+  p.settled = 1;
+  p.flip("dynamic");
+  assert.equal(p.s.dynamic, false);
+  assert.equal(p.s.manual, bounds.height);
+  assert.deepEqual(p.s.positions[7], bounds);
+  p.flip("dynamic");
+  assert.equal(p.s.dynamic, true);
+});
+
 test("manual resize disables fitting while a move leaves it enabled", () => {
   const p = new plugin.exports.default();
   const listeners = new Map();
@@ -352,10 +374,223 @@ test("manual resize disables fitting while a move leaves it enabled", () => {
     assert.equal(p.s.dynamic, true);
     listeners.get("will-resize")();
     assert.equal(p.s.dynamic, false);
+    // Late callbacks from a closed popout must not pin or resize its replacement.
+    p.s.dynamic = true;
+    p.bw = {
+      setAlwaysOnTop() {
+        throw Error("stale pin");
+      },
+    };
+    listeners.get("will-resize")();
+    listeners.get("blur")();
+    assert.equal(p.s.dynamic, true);
+    assert.equal(p.pinFailed, false);
   } finally {
     p.cleanup.splice(0).forEach((cleanup) => cleanup());
     globalThis.window = previous.window;
     globalThis.ResizeObserver = previous.ResizeObserver;
     globalThis.MutationObserver = previous.MutationObserver;
   }
+});
+
+test("Peek uses an existing note in New mode and leaves a visible editor alone", async () => {
+  const p = new plugin.exports.default();
+  const file = { path: "Example.md", extension: "md" };
+  p.s.mode = "New";
+  p.s.recent = ["missing.md", file.path];
+  p.app = {
+    vault: { getFileByPath: (path) => (path === file.path ? file : null) },
+  };
+  let opens = 0;
+  p.show = async (target, preview) => {
+    assert.equal(target, file);
+    assert.equal(preview, true);
+    opens++;
+    p.win = {};
+  };
+  p.bw = { hide() {}, isFocused: () => true };
+  p.setGhost = () => {};
+  await p.peek();
+  await p.peek();
+  assert(p.hidden);
+  p.hidden = false;
+  await p.peek();
+  assert(!p.hidden);
+  assert.equal(opens, 1);
+});
+
+test("Peek never creates an empty note", async () => {
+  const p = new plugin.exports.default();
+  p.app = { vault: { getFileByPath: () => null } };
+  await assert.rejects(p.peek(), /Open a note/);
+});
+
+test("fitting stops when the desktop ignores bounds without changing preferences", () => {
+  const p = new plugin.exports.default();
+  const original = globalThis.window;
+  const bounds = { x: 0, y: 0, width: 460, height: 220 };
+  const content = {
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ height: 650 }),
+  };
+  p.current = () => true;
+  p.anchor = bounds;
+  p.area = () => ({ workArea: { ...bounds, height: 1000 } });
+  p.leaf = {
+    view: {
+      containerEl: {
+        querySelector: () => content,
+        getBoundingClientRect: () => ({ top: 10 }),
+      },
+    },
+  };
+  p.bw = { isDestroyed: () => false, getBounds: () => bounds };
+  p.win = { matchMedia: () => ({ matches: false }) };
+  let moves = 0;
+  p.move = () => {
+    assert(++moves <= 60);
+  };
+  try {
+    globalThis.window = {
+      cancelAnimationFrame() {},
+      requestAnimationFrame: (fn) => fn(),
+    };
+    p.measure();
+    assert(moves > 0);
+    assert(p.s.dynamic);
+    assert.deepEqual(p.s.positions, {});
+  } finally {
+    globalThis.window = original;
+  }
+});
+
+test(
+  "standard Mac build applies native popover frost and clears it for split panes",
+  { skip: process.platform !== "darwin" },
+  () => {
+    const p = new plugin.exports.default();
+    let panes = 1;
+    const calls = [];
+    const body = {
+      addClass() {},
+      toggleClass() {},
+      dataset: {},
+      style: { setProperty() {} },
+      querySelectorAll: () => Array(panes),
+    };
+    p.win = {
+      document: { body },
+      getComputedStyle: () => ({ getPropertyValue: () => "#123456" }),
+    };
+    p.bw = {
+      isDestroyed: () => false,
+      setBackgroundColor: (value) => calls.push(value),
+      setVibrancy: (value) => calls.push(value),
+    };
+    p.current = () => true;
+    p.s.frost = true;
+    p.style("frost");
+    panes = 2;
+    p.style("glass");
+    assert.deepEqual(calls, ["#00000000", "popover", "#123456", null]);
+    assert(p.s.glass && p.s.frost);
+  },
+);
+
+test("helper-free shortcuts leave selection unbound and release only owned keys", async () => {
+  const p = new plugin.exports.default();
+  const keys = new Map([["Taken", () => {}]]);
+  p.remote = {
+    globalShortcut: {
+      register(key, callback) {
+        if (keys.has(key)) return false;
+        keys.set(key, callback);
+        return true;
+      },
+      unregister: (key) => keys.delete(key),
+    },
+  };
+  p.s.shortcut = "Taken";
+  p.s.selection = "Select";
+  p.s.peek = "Preview";
+  let previews = 0;
+  p.peek = () => previews++;
+  p.integrate("peek");
+  assert.deepEqual([...keys.keys()], ["Taken", "Preview"]);
+  keys.get("Preview")();
+  await p.queue;
+  assert.equal(previews, 1);
+  p.clearKeys();
+  assert.deepEqual([...keys.keys()], ["Taken"]);
+  assert.equal(p.s.selection, "Select");
+});
+
+test("Hold to Peek reuses the last note, ignores repeats and cancels on editing", async () => {
+  const p = new plugin.exports.default();
+  const old = globalThis.window;
+  const timers = new Map();
+  let held = true,
+    shows = 0;
+  const file = { path: "Last.md", extension: "md" };
+  const events = new EventTarget();
+  p.helper = { held: () => held };
+  p.s.mode = "New";
+  p.current = () => file;
+  p.bw = { hide() {}, isFocused: () => true };
+  p.setGhost = () => {};
+  p.show = async (target, preview) => {
+    assert.equal(target, file);
+    assert(preview);
+    p.win = events;
+    p.hidden = false;
+    shows++;
+  };
+  p.attachPreview(events);
+  globalThis.window = {
+    setInterval: (fn) => {
+      timers.set(1, fn);
+      return 1;
+    },
+    clearInterval: (id) => timers.delete(id),
+  };
+  try {
+    await p.peek(true);
+    await p.peek(true);
+    assert.equal(shows, 1);
+    timers.get(1)();
+    assert(!p.hidden);
+    held = false;
+    timers.get(1)();
+    assert(p.hidden);
+    assert.equal(timers.size, 0);
+    for (const event of ["beforeinput", "pointerdown"]) {
+      held = true;
+      await p.peek(true);
+      events.dispatchEvent(new Event(event));
+      assert.equal(timers.size, 0);
+      await p.peek(true);
+      assert(!p.hidden);
+      p.hide();
+    }
+  } finally {
+    p.cleanup.forEach((fn) => fn());
+    globalThis.window = old;
+  }
+});
+
+test("a rejected shortcut does not prevent the next registration", () => {
+  const p = new plugin.exports.default();
+  p.s.shortcut = "invalid";
+  p.s.peek = "Control+F8";
+  p.remote = {
+    globalShortcut: {
+      register(key) {
+        if (key === "invalid") throw Error("Invalid accelerator");
+        return true;
+      },
+    },
+  };
+  p.integrate("shortcut");
+  assert.deepEqual(p.keys, ["Control+F8"]);
+  assert.equal(p.s.shortcut, "invalid");
 });

@@ -1,3 +1,10 @@
+import {
+  applyAcrylic,
+  applyMacSurface,
+  surfaceFor,
+  surfaceState,
+  windowSurface,
+} from "./surface";
 import { actions } from "./actions";
 import { showActions } from "./panel";
 import { mountCounter } from "./counter";
@@ -17,9 +24,20 @@ import {
   FileSystemAdapter,
 } from "obsidian";
 import { join } from "node:path";
-import { bridge, restore, endpoint } from "./bridge";
+import {
+  bridge,
+  restore,
+  endpoint,
+  popoutHandle,
+  pointerDisplay,
+  pinWindow,
+  applySpaces,
+  windowOperation,
+  registerShortcut,
+  unregisterShortcut,
+} from "./bridge";
 import { defaults, Preferences } from "./settings";
-import { fit, place, pathFor, Box } from "./layout";
+import { matchesResize, fit, place, pathFor, Box } from "./layout";
 
 class Finder extends FuzzySuggestModal<TFile> {
   constructor(private p: Foli) {
@@ -51,7 +69,7 @@ export default class Foli extends Plugin {
     new Finder(this).open();
   }
   openActions() {
-    if (!this.win || this.hidden || this.mini) return;
+    if (!this.win || !this.bw || this.hidden || this.mini) return;
     this.dismissActions?.();
     this.dismissActions = showActions(this, actions(this));
   }
@@ -84,7 +102,13 @@ export default class Foli extends Plugin {
   remote = bridge();
   helper: any;
   bw: any;
+  surface = surfaceFor();
+  get desktopControls() {
+    return !!this.remote?.screen && (!this.win || !!this.bw);
+  }
+  private stopHold?: () => void;
   private glassActive = false;
+  private frostActive = false;
   private appliedSpaces?: boolean;
   win?: Window;
   leaf?: WorkspaceLeaf;
@@ -94,6 +118,7 @@ export default class Foli extends Plugin {
   anchor?: Box;
   previous = "";
   hidden = false;
+  private previewing: false | "opening" | "focused" = false;
   hiddenOnBlur = false;
   editingPreferences = false;
   ghost = false;
@@ -108,6 +133,22 @@ export default class Foli extends Plugin {
   frame = 0;
   timer = 0;
   settled = 0;
+  private requestedSize?: { width: number; height: number; until: number };
+  private pinFailed = false;
+  private boundsFailed = false;
+  get canPin() {
+    return this.desktopControls && !this.pinFailed;
+  }
+  get canMove() {
+    return this.desktopControls && !this.boundsFailed;
+  }
+  get canUseSpaces() {
+    return (
+      process.platform !== "win32" &&
+      (!this.bw || !!this.bw.setVisibleOnAllWorkspaces)
+    );
+  }
+
   saveTimer = 0;
 
   capturePending = false;
@@ -148,6 +189,7 @@ export default class Foli extends Plugin {
           void this.run(fn);
         },
       });
+    this.surface = windowSurface(this.remote, this.helper);
     this.registerEvent(
       this.app.vault.on("rename", (file, old) => {
         if (!(file instanceof TFile)) return;
@@ -164,7 +206,7 @@ export default class Foli extends Plugin {
       id: "actions",
       name: "Open actions",
       checkCallback: (checking) => {
-        if (!this.win || this.hidden || this.mini) return false;
+        if (!this.win || !this.bw || this.hidden || this.mini) return false;
         if (!checking) this.openActions();
         return true;
       },
@@ -178,7 +220,9 @@ export default class Foli extends Plugin {
     command("promote", "Move scratchpad to permanent note", () =>
       this.prompt("move"),
     );
-    command("selection", "Capture selected text", () => this.selected());
+    command("peek", "Toggle note preview", () => this.peek());
+    if (this.helper?.selection)
+      command("selection", "Capture selected text", () => this.selected());
     command("ghost", "Toggle click-through", () => this.setGhost(!this.ghost));
     command("pill", "Collapse or expand", () => this.collapse());
     command("fit", "Toggle automatic height", () => this.flip("dynamic"));
@@ -204,7 +248,7 @@ export default class Foli extends Plugin {
     );
     this.registerEvent(
       this.app.workspace.on("layout-change", () => {
-        if (this.win && !this.win.closed) {
+        if (this.bw && this.win && !this.win.closed) {
           this.style();
           this.resize();
         }
@@ -227,40 +271,24 @@ export default class Foli extends Plugin {
       if (key) return;
     }
     this.clearKeys();
+    if (!this.remote?.globalShortcut) return;
     const bind = (key: string, fn: () => unknown) => {
       if (!key) return;
-      try {
-        if (
-          this.keys.includes(key) ||
-          !this.remote.globalShortcut.register(key, () => this.run(fn))
-        )
-          throw Error();
-        this.keys.push(key);
-      } catch {
+      if (
+        this.keys.includes(key) ||
+        !registerShortcut(this.remote, key, () => this.run(fn))
+      ) {
         new Notice("Foli shortcut unavailable — " + key);
+        return;
       }
+      this.keys.push(key);
     };
     bind(this.s.shortcut, () => this.toggle());
-    bind(this.s.selection, () => this.selected());
-    bind(this.s.peek, async () => {
-      if (!this.helper) throw Error("Peek needs the Mac helper.");
-      if (this.win && !this.hidden) return;
-      await this.show();
-      const stop = () => {
-        window.clearInterval(id);
-        this.cleanup = this.cleanup.filter((f) => f !== stop);
-      };
-      const id = window.setInterval(() => {
-        if (!this.helper.held() || this.hidden) {
-          stop();
-          this.hide();
-        }
-      }, 60);
-      this.cleanup.push(stop);
-    });
+    if (this.helper?.selection) bind(this.s.selection, () => this.selected());
+    bind(this.s.peek, () => this.peek(!!this.helper?.held));
   }
   clearKeys() {
-    for (const key of this.keys) this.remote.globalShortcut.unregister(key);
+    for (const key of this.keys) unregisterShortcut(this.remote, key);
     this.keys = [];
   }
   save() {
@@ -278,7 +306,7 @@ export default class Foli extends Plugin {
     this.resize();
   }
   centerWindow() {
-    if (!this.bw || this.bw.isDestroyed()) return;
+    if (!this.bw || this.boundsFailed || this.bw.isDestroyed()) return;
     const display = this.area(),
       area = display.workArea,
       b = this.bw.getBounds(),
@@ -335,11 +363,7 @@ export default class Foli extends Plugin {
         if (this.s.panels && this.s.rightOpen && !this.right)
           await this.panel("right");
       });
-    if (key === "dynamic" && !this.s.dynamic && this.anchor) {
-      this.anchor.height = this.s.manual;
-      if (!this.mini && !this.tucked) this.move(this.anchor);
-      else if (this.normal) this.normal.height = this.s.manual;
-    }
+    if (key === "dynamic" && !this.s.dynamic) this.remember(true);
     if (key === "panels" && !this.s.panels) {
       this.left?.detach();
       this.right?.detach();
@@ -531,7 +555,7 @@ export default class Foli extends Plugin {
       this.bw.setMinimumSize(260, 120);
       this.move(this.normal);
       this.resize();
-      this.bw.focus();
+      windowOperation(() => this.bw.focus());
       return;
     }
     if (this.mini && !this.hidden) {
@@ -544,19 +568,49 @@ export default class Foli extends Plugin {
     }
     await this.show();
   }
-  async show(target?: string | TFile) {
+  private endPreview() {
+    this.stopHold?.();
+    this.stopHold = undefined;
+    this.previewing = false;
+  }
+  async peek(hold = false) {
+    if (this.previewing) {
+      if (!hold) this.hide();
+      return;
+    }
+    if (this.win && !this.win.closed && !this.hidden) return;
+    const file =
+      this.current() ??
+      [...this.s.recent, this.s.note]
+        .map((path) => this.app.vault.getFileByPath(path))
+        .find((file) => file?.extension === "md") ??
+      (this.active?.extension === "md" ? this.active : undefined);
+    if (!file) throw Error("Open a note before using Peek.");
+    await this.show(file, true);
+    if (!this.win || this.win.closed || this.hidden || this.dead) return;
+    this.previewing = !this.bw || this.bw.isFocused() ? "focused" : "opening";
+    if (hold) {
+      const stop = () => window.clearInterval(id);
+      const id = window.setInterval(() => {
+        if (this.stopHold === stop && !this.helper.held()) this.hide();
+      }, 60);
+      this.stopHold = stop;
+    }
+  }
+  async show(target?: string | TFile, preview = false) {
+    this.endPreview();
     const s = this.s,
       r = this.remote;
-    if (!r) throw Error("Desktop window controls unavailable.");
+
     const front = this.helper?.front() || "";
     if (this.hidden || !this.win)
       this.previous = front && !front.includes("obsidian") ? front : "";
     if (!target && s.context && front && !front.includes("obsidian"))
       target = await this.note("Foli/Contexts/" + front);
-    const cursor = r.screen.getCursorScreenPoint(),
-      display = r.screen.getDisplayNearestPoint(cursor);
     const fresh = !this.win || this.win.closed;
-    if (fresh || this.hidden) {
+    const location = fresh || this.hidden ? pointerDisplay(r) : undefined;
+    if (location) {
+      const { cursor, display } = location;
       const area = display.workArea;
       let b = s.positions[display.id] ?? {
         x: area.x + (area.width - 460) / 2,
@@ -569,24 +623,37 @@ export default class Foli extends Plugin {
     }
     if (fresh) {
       this.release();
-      const b = this.anchor!;
-      this.leaf = this.app.workspace.openPopoutLeaf({
-        x: b.x,
-        y: b.y,
-        size: { width: b.width, height: b.height },
-      });
+      const b = location && this.anchor;
+      this.leaf = this.app.workspace.openPopoutLeaf(
+        b
+          ? {
+              x: b.x,
+              y: b.y,
+              size: { width: b.width, height: b.height },
+            }
+          : undefined,
+      );
       const win = (this.leaf.getContainer() as WorkspaceWindow).win;
       this.win = win;
-      for (let i = 0; i < 60 && !this.bw; i++) {
-        this.bw = (win as any).electron?.remote?.getCurrentWindow();
-        if (!this.bw) await new Promise((resolve) => setTimeout(resolve, 30));
+      for (let i = 0; location && i < 60 && !this.dead && !win.closed; i++) {
+        this.bw = popoutHandle(win);
+        if (this.bw) break;
+        await new Promise((resolve) => setTimeout(resolve, 30));
       }
-      if (!this.bw || this.dead) {
+      if (this.win !== win) return;
+      if (this.dead || win.closed) {
         this.release();
-        win.close();
-        throw Error("Could not attach to the popout.");
+        return;
       }
-      this.attach();
+      this.surface = this.bw ? windowSurface(r, this.helper, this.bw) : "solid";
+      if (this.bw && !windowOperation(() => this.attach())) {
+        const leaf = this.leaf;
+        this.release();
+        this.win = win;
+        this.leaf = leaf;
+        this.surface = "solid";
+      }
+      if (!this.bw) this.attachPlain(win);
     }
     if (this.tucked && this.normal) {
       this.tucked = false;
@@ -598,14 +665,20 @@ export default class Foli extends Plugin {
       this.collapse();
     }
     this.setGhost(false);
-    if (fresh || this.hidden) {
+    if (this.bw && location && !preview && (fresh || this.hidden)) {
       this.s.dynamic = true;
       this.save();
       this.move(this.anchor!);
     }
     this.hiddenOnBlur = false;
     this.hidden = false;
-    if (
+    if (preview && target instanceof TFile) {
+      if (target !== this.current()) {
+        await this.leaf!.openFile(target, { active: false });
+        // A cold preview must not replace the normal launch capture.
+        this.capturePending = true;
+      }
+    } else if (
       target ||
       fresh ||
       this.capturePending ||
@@ -617,7 +690,12 @@ export default class Foli extends Plugin {
       if (!target) this.capturePending = false;
     }
     const current = this.current();
-    if (current) this.navigation.visit(current.path);
+    if (current && !preview) this.navigation.visit(current.path);
+    if (!this.win || this.win.closed || this.dead) return;
+    if (!this.bw) {
+      this.win.focus();
+      return;
+    }
     if (fresh && s.panels) {
       if (s.leftOpen) await this.panel("left");
       if (s.rightOpen) await this.panel("right");
@@ -626,7 +704,7 @@ export default class Foli extends Plugin {
     this.style();
     this.toolbar();
     this.bw.show();
-    this.bw.focus();
+    windowOperation(() => this.bw.focus());
     this.resize();
     if (this.leaf?.view instanceof MarkdownView) this.leaf.view.editor.focus();
   }
@@ -639,6 +717,13 @@ export default class Foli extends Plugin {
     this.resize();
   }
   hide() {
+    this.endPreview();
+    if (this.win && !this.bw) {
+      const win = this.win;
+      this.release();
+      win.close();
+      return;
+    }
     this.dismissActions?.();
     if (!this.bw || this.hidden) return;
     this.setGhost(false);
@@ -801,20 +886,26 @@ export default class Foli extends Plugin {
     };
 
     gap();
-    button("scan", "Fit to content", () => this.fit(), this.s.dynamic);
+    if (!this.boundsFailed)
+      button(
+        "scan",
+        this.s.dynamic ? "Keep current size" : "Fit to content",
+        () => this.flip("dynamic"),
+        this.s.dynamic,
+      );
     button("plus", "New note", () => this.show("New"));
     button("ellipsis", "More actions", () => this.openActions());
   }
   setGhost(on: boolean) {
     if (!this.bw) return;
+    if (!windowOperation(() => this.bw.setIgnoreMouseEvents(on))) return;
     this.ghost = on;
-    this.bw.setIgnoreMouseEvents(on);
-    this.bw.setOpacity(on ? 0.42 : 1);
+    windowOperation(() => this.bw.setOpacity(on ? 0.42 : 1));
     if (on)
       new Notice("Use Toggle Foli or obsidian://foli to restore interaction.");
   }
   collapse() {
-    if (!this.bw || this.hidden || this.tucked) return;
+    if (!this.bw || this.boundsFailed || this.hidden || this.tucked) return;
     this.mini = !this.mini;
     this.win!.document.body.toggleClass("foli-mini", this.mini);
     if (this.mini) {
@@ -829,9 +920,8 @@ export default class Foli extends Plugin {
     this.toolbar();
   }
   private applyPin() {
-    if (this.s.pin && process.platform === "darwin")
-      this.bw.setAlwaysOnTop(true, "status");
-    else this.bw.setAlwaysOnTop(this.s.pin);
+    if (!this.pinFailed)
+      this.pinFailed = !windowOperation(() => pinWindow(this.bw, this.s.pin));
   }
   style(key?: keyof typeof defaults) {
     if (!this.bw || this.bw.isDestroyed() || !this.win) return;
@@ -841,15 +931,40 @@ export default class Foli extends Plugin {
     body.addClass("foli");
     body.toggleClass("foli-clean", s.hideTabs);
     body.toggleClass("foli-zen", s.zen);
-    body.dataset.foli = s.preset;
-    const glass =
-      s.glass &&
-      process.platform === "darwin" &&
+    const state = surfaceState(this.surface, s);
+    let glass =
+      state.glass &&
       !!this.current() &&
       body.querySelectorAll(".workspace-leaf").length === 1;
+    const background = () =>
+      this.win!.getComputedStyle(body)
+        .getPropertyValue("--background-primary")
+        .trim()
+        .match(/^#[a-f0-9]{6}$/i)?.[0] ||
+      (body.hasClass("theme-dark") ? "#202020" : "#ffffff");
+    if (
+      this.surface === "acrylic" &&
+      (glass || this.glassActive) &&
+      (glass !== this.glassActive || !key || key === "frost")
+    ) {
+      if (!applyAcrylic(bw, glass, background())) {
+        this.surface = "solid";
+        glass = false;
+      }
+    }
+    if (
+      this.surface === "mac" &&
+      (!key || key === "glass" || key === "frost" || key === "preset") &&
+      !applyMacSurface(bw, this.helper, glass, s.frost, background)
+    ) {
+      this.surface = "solid";
+      glass = false;
+    }
+    body.dataset.foli = surfaceState(this.surface, s).preset;
     this.glassActive = glass;
     body.toggleClass("foli-glass", glass);
-    const frost = glass && s.frost;
+    const frost = glass && state.frost;
+    this.frostActive = frost;
     body.toggleClass("foli-frost", frost);
     // Weight the note color over the native material (30% becomes 62%).
     // Keep both slider endpoints and leave the saved opacity untouched.
@@ -862,56 +977,54 @@ export default class Foli extends Plugin {
       font: s.font || "var(--font-text)",
     }))
       body.style.setProperty("--foli-" + k, v);
-    if ((!key || key === "spaces") && this.appliedSpaces !== s.spaces) {
-      // Avoid hiding Obsidian and its Dock icon during macOS process conversion.
-      bw.setVisibleOnAllWorkspaces(s.spaces, {
-        visibleOnFullScreen: s.spaces,
-        skipTransformProcessType: true,
-      });
+    if (
+      process.platform !== "win32" &&
+      (!key || key === "spaces") &&
+      this.appliedSpaces !== s.spaces
+    ) {
+      applySpaces(bw, s.spaces);
       this.appliedSpaces = s.spaces;
     }
     if (!key || key === "pin" || key === "spaces") this.applyPin();
     if (process.platform === "darwin") {
       if (!key || key === "hideTabs")
-        bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini);
-      if (!key || key === "glass" || key === "frost" || key === "preset") {
-        bw.setBackgroundColor(
-          glass
-            ? "#00000000"
-            : this.win
-                .getComputedStyle(body)
-                .getPropertyValue("--background-primary")
-                .trim()
-                .match(/^#[a-f0-9]{6}$/i)?.[0] ||
-                (body.hasClass("theme-dark") ? "#202020" : "#ffffff"),
+        windowOperation(() =>
+          bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini),
         );
-        const native = this.helper?.surface(
-          bw.getNativeWindowHandle(),
-          glass,
-          s.frost,
-        );
-        if (!native) bw.setVibrancy(glass && s.frost ? "popover" : null);
-      }
     }
     if (!key || key === "awake")
-      this.remote
-        .getCurrentWindow()
-        .webContents.setBackgroundThrottling?.(!s.awake);
+      windowOperation(() =>
+        this.remote
+          .getCurrentWindow()
+          .webContents.setBackgroundThrottling?.(!s.awake),
+      );
   }
   area() {
     return this.remote.screen.getDisplayMatching(this.bw.getBounds());
   }
   move(b: Box) {
+    if (this.boundsFailed) return;
+    this.requestedSize = {
+      width: b.width,
+      height: b.height,
+      until: Date.now() + 600,
+    };
     window.clearTimeout(this.settled);
     this.settled = window.setTimeout(() => {
       this.settled = 0;
     }, 120);
-    this.bw.setBounds(b);
+    this.boundsFailed = !windowOperation(() => this.bw.setBounds(b));
+    if (this.boundsFailed && (this.mini || this.tucked)) {
+      this.mini = this.tucked = false;
+      this.win?.document.body.removeClass("foli-mini");
+      windowOperation(() => this.bw.setMinimumSize(260, 120));
+    }
   }
-  remember() {
+  remember(force = false) {
     if (
       !this.bw ||
-      this.settled ||
+      this.boundsFailed ||
+      (this.settled && !force) ||
       this.mini ||
       this.tucked ||
       this.hidden ||
@@ -941,6 +1054,7 @@ export default class Foli extends Plugin {
       !this.current() ||
       !this.win ||
       !this.anchor ||
+      !this.bw ||
       this.bw.isDestroyed()
     )
       return;
@@ -970,9 +1084,14 @@ export default class Foli extends Plugin {
     );
 
     window.cancelAnimationFrame(this.frame);
+    // A compositor can ignore setBounds. Stop this animation without
+    // disabling automatic sizing for future content changes.
+    let framesLeft = 60;
     const tick = () => {
       if (
+        framesLeft-- <= 0 ||
         !this.bw ||
+        this.boundsFailed ||
         this.bw.isDestroyed() ||
         !this.s.dynamic ||
         this.mini ||
@@ -1003,14 +1122,49 @@ export default class Foli extends Plugin {
     };
     tick();
   }
+  private attachPreview(w: Window) {
+    const keepPreview = () => {
+      this.endPreview();
+    };
+    w.addEventListener("pointerdown", keepPreview, true);
+    w.addEventListener("beforeinput", keepPreview, true);
+    this.cleanup.push(() => {
+      w.removeEventListener("pointerdown", keepPreview, true);
+      w.removeEventListener("beforeinput", keepPreview, true);
+    });
+  }
+  private attachPlain(w: Window) {
+    this.attachPreview(w);
+    const close = () => {
+      if (this.win === w) this.release();
+    };
+    const key = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing
+      )
+        this.hide();
+    };
+    w.addEventListener("unload", close);
+    w.addEventListener("keydown", key);
+    this.cleanup.push(() => {
+      w.removeEventListener("unload", close);
+      w.removeEventListener("keydown", key);
+    });
+  }
   attach() {
     const w = this.win!,
       bw = this.bw;
     bw.setMinimumSize(260, 120);
     const on = (name: string, cb: () => void) => {
-      bw.on(name, cb);
+      // Remote events already queued by Electron can arrive after unload.
+      const current = () => {
+        if (!this.dead && this.bw === bw && !bw.isDestroyed()) cb();
+      };
+      bw.on(name, current);
       this.cleanup.push(() => {
-        if (!bw.isDestroyed()) bw.removeListener(name, cb);
+        if (!bw.isDestroyed()) bw.removeListener(name, current);
       });
     };
     let debounce = 0,
@@ -1034,12 +1188,30 @@ export default class Foli extends Plugin {
     on("move", () => changed());
     // macOS and Windows expose user resizing separately from layout/animation.
     on("will-resize", () => changed(true));
-    on("resize", () => changed(process.platform === "linux" && !this.settled));
+    on("resize", () => {
+      if (
+        this.requestedSize &&
+        matchesResize(this.requestedSize, bw.getBounds(), Date.now())
+      )
+        return;
+      changed(process.platform === "linux" && !this.settled);
+    });
     // Obsidian can rebuild popout body classes when focus changes.
-    on("focus", () => this.style("tint"));
+    on("focus", () => {
+      if (this.previewing && bw.isFocused()) this.previewing = "focused";
+      this.style("tint");
+    });
     on("show", () => this.applyPin());
     on("blur", () => {
-      if (this.s.pin) {
+      if (this.previewing) {
+        // Electron can deliver blur from the preceding hide after show().
+        if (this.previewing === "focused" && !bw.isFocused()) {
+          this.previous = "";
+          this.hide();
+        }
+        return;
+      }
+      if (this.s.pin && !this.pinFailed) {
         this.applyPin();
         return;
       }
@@ -1056,6 +1228,7 @@ export default class Foli extends Plugin {
       }
     });
     this.cleanup.push(mountCounter(this));
+    this.attachPreview(w);
     const shortcut = (e: KeyboardEvent) => {
       if (
         e.isComposing ||
@@ -1118,7 +1291,14 @@ export default class Foli extends Plugin {
     w.addEventListener("mousedown", focusBlank, true);
     w.addEventListener("keydown", key);
     const leave = () => {
-      if (!this.s.dock || this.mini || this.hidden || this.tucked) return;
+      if (
+        !this.s.dock ||
+        this.boundsFailed ||
+        this.mini ||
+        this.hidden ||
+        this.tucked
+      )
+        return;
       window.clearTimeout(dock);
       dock = window.setTimeout(() => {
         if (!this.bw || this.mini || this.hidden || this.tucked || !this.s.dock)
@@ -1158,6 +1338,7 @@ export default class Foli extends Plugin {
       list.toggle("foli-zen", this.s.zen);
       list.toggle("foli-mini", this.mini);
       list.toggle("foli-glass", this.glassActive);
+      list.toggle("foli-frost", this.frostActive);
     });
     classes.observe(body, { attributes: true, attributeFilter: ["class"] });
     const observer = new MutationObserver(() => {
@@ -1188,7 +1369,9 @@ export default class Foli extends Plugin {
       }
     };
     w.addEventListener("mouseup", widths);
-    const close = () => this.release();
+    const close = () => {
+      if (this.win === w) this.release();
+    };
     w.addEventListener("unload", close);
     this.cleanup.push(() => {
       classes.disconnect();
@@ -1213,11 +1396,18 @@ export default class Foli extends Plugin {
     this.settled = 0;
     this.cleanup.splice(0).forEach((fn) => fn());
     if (this.bw)
-      this.remote
-        .getCurrentWindow()
-        .webContents.setBackgroundThrottling?.(true);
+      windowOperation(() =>
+        this.remote
+          ?.getCurrentWindow?.()
+          ?.webContents?.setBackgroundThrottling?.(true),
+      );
+    this.endPreview();
+    this.glassActive = this.frostActive = false;
+    this.requestedSize = undefined;
+    this.pinFailed = this.boundsFailed = false;
     this.appliedSpaces = undefined;
     this.bw = this.leaf = this.win = this.left = this.right = undefined;
+    this.surface = windowSurface(this.remote, this.helper);
     this.hiddenOnBlur = false;
     this.mini = this.hidden = this.ghost = this.tucked = false;
   }

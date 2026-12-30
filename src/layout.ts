@@ -58,3 +58,18 @@ export function pathFor(raw: string) {
     throw Error("Choose a relative note path inside the vault.");
   return /\.md$/i.test(p) ? p : p + ".md";
 }
+
+// Some window managers send resize long after setBounds returns.
+// Only ignore a recent request that actually matches the reported size.
+export function matchesResize(
+  requested: { width: number; height: number; until: number } | undefined,
+  actual: Box,
+  now: number,
+) {
+  return (
+    !!requested &&
+    now <= requested.until &&
+    requested.width === actual.width &&
+    requested.height === actual.height
+  );
+}

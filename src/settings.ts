@@ -1,3 +1,4 @@
+import { surfaceState } from "./surface";
 import { PluginSettingTab, Setting, type ToggleComponent } from "obsidian";
 import type Foli from "./main";
 import type { Box } from "./layout";
@@ -61,6 +62,7 @@ export class Preferences extends PluginSettingTab {
       s = p.s;
     const section = (name: string) =>
       new Setting(el).setName(name).setHeading();
+    const refresh = () => this.display();
     function field(
       key: keyof typeof defaults,
       name: string,
@@ -69,9 +71,13 @@ export class Preferences extends PluginSettingTab {
       range?: number[],
     ) {
       const row = new Setting(el).setName(name).setDesc(desc);
-      const v = s[key];
+      const v = key === "preset" ? surfaceState(p.surface, s).preset : s[key];
       const update = (value: unknown) => {
-        if (!s.glass && (key === "tint" || (key === "frost" && value))) {
+        if (
+          p.surface === "mac" &&
+          !s.glass &&
+          (key === "tint" || (key === "frost" && value))
+        ) {
           s.glass = true;
           glassToggle?.setValue(true);
           p.changed("glass");
@@ -79,6 +85,7 @@ export class Preferences extends PluginSettingTab {
         if (value === s[key]) return;
         Object.assign(s, { [key]: value });
         p.changed(key);
+        if (key === "frost" && p.surface !== "mac") refresh();
       };
       if (choices)
         row.addDropdown((c) =>
@@ -135,75 +142,93 @@ export class Preferences extends PluginSettingTab {
       "Use a registered view such as outline or calendar.",
     );
     field("reapply", "Refresh capture on every show");
-    field(
-      "context",
-      "Separate notes by foreground app",
-      "Mac helper required. Overrides capture mode for other apps.",
-    );
-    section("Window");
-    field("dynamic", "Fit height to content");
-    field("wide", "Fit width too", "Applies while fitting height.");
-    field("spaces", "Show on all Spaces");
-    field("cursor", "Open at pointer");
-    field("snap", "Snap to nearby edges");
-    field(
-      "dock",
-      "Dock on the nearest side",
-      "Move away to tuck the window. Hover over its edge to reveal.",
-    );
-    field("hideTabs", "Hide tabs");
-    field(
-      "awake",
-      "Keep main window awake",
-      "Disables background throttling while Foli is open.",
-    );
-    section("Appearance");
-    field("preset", "Style", "", [
-      "Glass",
-      "Paper",
-      "Midnight",
-      "Minimal",
-      "Native",
-    ]);
-    field(
-      "glass",
-      "Translucent background",
-      "For a single Markdown pane on Mac. Changing opacity or enabling frost turns this on.",
-    );
-    field("frost", "Frosted glass");
-    field("tint", "Background opacity (%)", "", undefined, [0, 100]);
-    field("font", "Font family", "Leave blank for the vault default.");
-    field("size", "Text size", "", undefined, [12, 30]);
-    field("padding", "Editor inset", "", undefined, [4, 60]);
-    field("radius", "Corner radius", "", undefined, [0, 32]);
-    field("zen", "Zen mode", "Hide controls. Use the command palette to exit.");
-    section("Side panels");
-    field("panels", "Show panel controls");
-    field("left", "Left view ID");
-    field("right", "Right view ID");
+    if (p.helper?.front)
+      field(
+        "context",
+        "Separate notes by foreground app",
+        "Mac helper required. Overrides capture mode for other apps.",
+      );
+    if (p.desktopControls) {
+      section("Window");
+      if (p.canMove) {
+        field("dynamic", "Fit height to content");
+        field("wide", "Fit width too", "Applies while fitting height.");
+
+        field("cursor", "Open at pointer");
+        field("snap", "Snap to nearby edges");
+        field(
+          "dock",
+          "Dock on the nearest side",
+          "Move away to tuck the window. Hover over its edge to reveal.",
+        );
+      }
+      if (p.canUseSpaces) field("spaces", "Show on all Spaces");
+      field("hideTabs", "Hide tabs");
+      field(
+        "awake",
+        "Keep main window awake",
+        "Disables background throttling while Foli is open.",
+      );
+      section("Appearance");
+      field("preset", "Style", "", [
+        ...(p.surface === "mac" ? ["Glass"] : []),
+        "Paper",
+        "Midnight",
+        "Minimal",
+        "Native",
+      ]);
+      if (p.surface === "mac")
+        field(
+          "glass",
+          "Translucent background",
+          "For a single Markdown pane on Mac. Changing opacity or enabling frost turns this on.",
+        );
+      if (p.surface !== "solid") field("frost", "Frosted glass");
+      if (p.surface === "mac" || (p.surface === "acrylic" && s.frost))
+        field("tint", "Background opacity (%)", "", undefined, [0, 100]);
+      field("font", "Font family", "Leave blank for the vault default.");
+      field("size", "Text size", "", undefined, [12, 30]);
+      field("padding", "Editor inset", "", undefined, [4, 60]);
+      field("radius", "Corner radius", "", undefined, [0, 32]);
+      field(
+        "zen",
+        "Zen mode",
+        "Hide controls. Use the command palette to exit.",
+      );
+      section("Side panels");
+      field("panels", "Show panel controls");
+      field("left", "Left view ID");
+      field("right", "Right view ID");
+    }
     section("Integrations");
-    field(
-      "shortcut",
-      "Global toggle",
-      "Optional. Example CommandOrControl+Shift+Space. Only enable in one vault.",
-    );
-    field(
-      "peek",
-      "Hold to peek",
-      "Mac helper. Use a modified shortcut and release the modifiers to hide.",
-    );
-    field(
-      "selection",
-      "Capture selected text",
-      "Mac helper. Requires Accessibility access for Obsidian.",
-    );
+    if (p.remote?.globalShortcut) {
+      field(
+        "shortcut",
+        "Global toggle",
+        "Optional. Example CommandOrControl+Shift+Space. Only enable in one vault.",
+      );
+      field(
+        "peek",
+        p.helper?.held ? "Hold to peek" : "Toggle Peek",
+        p.helper?.held
+          ? "Use a modified shortcut and release the modifiers to hide."
+          : "Press again or use Escape to dismiss. Click to keep editing.",
+      );
+      if (p.helper?.selection)
+        field(
+          "selection",
+          "Capture selected text",
+          "Mac helper. Requires Accessibility access for Obsidian.",
+        );
+    }
     field(
       "port",
       "Local toggle port",
       "0 disables the server. Local programs can toggle Foli at /toggle.",
     );
+    if (!p.desktopControls) return;
     section("Advanced");
-    field("pin", "Always on top", "Keep Foli above other apps.");
+    if (p.canPin) field("pin", "Always on top", "Keep Foli above other apps.");
     field("hide", "Hide on blur", "Only applies when Always on top is off.");
   }
 }

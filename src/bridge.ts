@@ -46,3 +46,72 @@ export function endpoint(port: number, action: () => void) {
     server.close();
   };
 }
+
+// Obsidian owns the popout. Its Electron handle can arrive after the DOM.
+export function popoutHandle(win: Window) {
+  try {
+    const host = win as Window & {
+      electron?: { remote?: { getCurrentWindow(): any } };
+    };
+    return host.electron?.remote?.getCurrentWindow();
+  } catch {
+    return undefined;
+  }
+}
+
+export function pointerDisplay(remote: any) {
+  try {
+    const cursor = remote.screen.getCursorScreenPoint();
+    const display = remote.screen.getDisplayNearestPoint(cursor);
+    return display?.workArea ? { cursor, display } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function pinWindow(
+  win: { setAlwaysOnTop(on: boolean, level?: string): void },
+  pin: boolean,
+) {
+  if (pin && process.platform === "darwin") win.setAlwaysOnTop(true, "status");
+  else win.setAlwaysOnTop(pin);
+}
+
+export function registerShortcut(remote: any, key: string, run: () => void) {
+  try {
+    return !!remote?.globalShortcut?.register(key, run);
+  } catch {
+    return false;
+  }
+}
+
+export function unregisterShortcut(remote: any, key: string) {
+  try {
+    remote?.globalShortcut?.unregister(key);
+  } catch (error) {
+    console.warn("Foli could not release shortcut", key, error);
+  }
+}
+
+// Optional desktop features must not prevent opening the editor.
+export function windowOperation(operation: () => void) {
+  try {
+    operation();
+    return true;
+  } catch (error) {
+    console.warn("Foli desktop operation unavailable", error);
+    return false;
+  }
+}
+
+export function applySpaces(win: any, enabled: boolean) {
+  if (process.platform === "win32" || !win.setVisibleOnAllWorkspaces)
+    return false;
+  return windowOperation(() =>
+    win.setVisibleOnAllWorkspaces(enabled, {
+      visibleOnFullScreen: enabled,
+      // Keep Obsidian and its Dock icon visible during Mac process conversion.
+      skipTransformProcessType: true,
+    }),
+  );
+}

@@ -1,7 +1,14 @@
 const { chromium } = require("playwright"),
-  fs = require("fs");
-const root = fs.mkdtempSync("/tmp/foli-test-"),
-  vault = root + "/Vault",
+  fs = require("fs"),
+  path = require("node:path");
+const withHelper =
+  process.platform === "darwin" &&
+  process.env.FOLI_NO_HELPER !== "1" &&
+  fs.existsSync("foli-surface.node");
+const root = fs.mkdtempSync(
+    path.join(require("node:os").tmpdir(), "foli-test-"),
+  ),
+  vault = path.join(root, "Vault"),
   config = vault + "/.obsidian",
   dir = config + "/plugins/foli";
 fs.mkdirSync(config, { recursive: true });
@@ -16,16 +23,33 @@ for (const name of [
   "manifest.json",
   "main.js",
   "styles.css",
-  "foli-surface.node",
+  ...(withHelper ? ["foli-surface.node"] : []),
 ])
   if (fs.existsSync(name)) fs.copyFileSync(name, dir + "/" + name);
 fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
 (async () => {
+  const executable =
+    process.env.OBSIDIAN_EXECUTABLE ||
+    (process.platform === "win32"
+      ? [
+          path.join(
+            process.env.LOCALAPPDATA || "",
+            "Programs",
+            "Obsidian",
+            "Obsidian.exe",
+          ),
+          path.join(process.env.ProgramFiles || "", "Obsidian", "Obsidian.exe"),
+        ].find((file) => fs.existsSync(file))
+      : "/Applications/Obsidian.app/Contents/MacOS/Obsidian");
+  if (!executable || !fs.existsSync(executable))
+    throw Error("Set OBSIDIAN_EXECUTABLE to your Obsidian executable path.");
+  console.log("Isolated profile", root);
   const child = require("child_process").spawn(
-    "/Applications/Obsidian.app/Contents/MacOS/Obsidian",
+    executable,
     [
       "--user-data-dir=" + root,
       "--remote-debugging-port=0",
+      "--remote-debugging-address=127.0.0.1",
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
       "--disable-backgrounding-occluded-windows",
@@ -74,12 +98,143 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       ))
     )
       throw Error("Isolated vault failed");
+    console.log(
+      "Host",
+      await page.evaluate(() => [
+        navigator.userAgent,
+        window.app.plugins.plugins.foli.surface,
+      ]),
+    );
     await page.evaluate(() => {
       window.app.setting.close();
       window.app.commands.executeCommandById("foli:toggle");
     });
     await page.waitForTimeout(1100);
     await page.evaluate(() => window.app.plugins.plugins.foli.queue);
+    const lifecycle = async () => {
+      await page.evaluate(async () => {
+        const p = window.app.plugins.plugins.foli;
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 450));
+        const close = async () => {
+          p.win.close();
+          for (let i = 0; i < 60 && p.win; i++)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          if (p.win) throw Error("Popout did not complete unload");
+        };
+        p.s.mode = "New";
+        const file = p.current();
+        const count = p.app.vault.getMarkdownFiles().length;
+        await close();
+        await p.peek();
+        await wait();
+        if (
+          p.current() !== file ||
+          p.hidden ||
+          count !== p.app.vault.getMarkdownFiles().length
+        )
+          throw Error(
+            "Cold preview: " +
+              JSON.stringify([
+                file.path,
+                p.current()?.path,
+                p.hidden,
+                count,
+                p.app.vault.getMarkdownFiles().length,
+                p.s.recent,
+                p.previewing,
+              ]),
+          );
+        p.win.document.body.dispatchEvent(
+          new p.win.Event("pointerdown", { bubbles: true }),
+        );
+        await p.peek();
+        if (p.hidden) throw Error("Click failed to keep the editor open");
+        await close();
+        const remote = p.remote;
+        p.remote = null;
+        p.s.mode = "Fixed";
+        await p.show();
+        await wait();
+        if (
+          p.bw ||
+          !p.win ||
+          p.win.closed ||
+          p.current() !== file ||
+          p.win.document.body.classList.contains("foli")
+        )
+          throw Error("Missing native controls did not leave a normal popout");
+        p.leaf.view.editor.setValue("Plain popout test");
+        await wait();
+        await p.toggle();
+        await wait();
+        await p.toggle();
+        await wait();
+        if (p.leaf.view.editor.getValue() !== "Plain popout test")
+          throw Error("Fallback failed to preserve edits");
+        p.hide();
+        await wait();
+        p.remote = remote;
+        await p.show();
+        if (!p.bw || !p.win.document.body.classList.contains("foli"))
+          throw Error("Native controls did not recover");
+        await wait();
+        const editor = p.leaf.view.editor;
+        editor.setCursor(0, 4);
+        p.hide();
+        await p.peek();
+        await wait();
+        if (editor.getCursor().ch !== 4) throw Error("Peek moved cursor");
+        await p.peek();
+        if (p.helper?.held) {
+          await p.peek(true);
+          await wait();
+          if (!p.helper.held() && !p.hidden)
+            throw Error("Released modifiers left Peek visible");
+          if (!p.hidden) p.hide();
+        }
+        if (navigator.platform.includes("Mac")) {
+          const key = "Control+Alt+Shift+F17";
+          const shortcuts = remote.globalShortcut;
+          if (shortcuts.isRegistered(key))
+            throw Error("Test accelerator already bound");
+          p.s.shortcut = key;
+          p.integrate("shortcut");
+          if (!shortcuts.isRegistered(key))
+            throw Error("Global shortcut was not registered");
+          p.s.shortcut = "";
+          p.integrate("shortcut");
+          if (shortcuts.isRegistered(key))
+            throw Error("Shortcut leaked after clearing");
+        }
+        await p.peek();
+        await window.app.plugins.disablePlugin("foli");
+        await wait();
+        if (p.win || p.keys.length || p.stopHold)
+          throw Error("Unload leaked preview state");
+        await window.app.plugins.enablePlugin("foli");
+        const reloaded = window.app.plugins.plugins.foli;
+        await reloaded.show(file);
+        if (reloaded.current() !== file || !reloaded.bw)
+          throw Error("Reload failed");
+      });
+      console.log(
+        "Checked cold preview, click to edit, plain popout, saved edits and recovery",
+      );
+    };
+    if (process.env.FOLI_LIFECYCLE_ONLY === "1") return await lifecycle();
+    await page.evaluate(async () => {
+      const p = window.app.plugins.plugins.foli;
+      const events = [];
+      for (const event of ["focus", "blur", "show", "hide"])
+        p.bw.on(event, () => events.push([event, p.bw.isFocused()]));
+      p.hide();
+      await p.peek();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (p.hidden)
+        throw Error("Rapid Peek dismissed " + JSON.stringify(events));
+      await p.peek();
+      await p.show();
+    });
     const scratchpad = app
       .contexts()[0]
       .pages()
@@ -113,9 +268,13 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     await scratchpad.evaluate(() =>
       document.body.classList.remove("foli", "foli-clean", "foli-glass"),
     );
-    await scratchpad.waitForSelector("body.foli.foli-clean.foli-glass", {
-      timeout: 2000,
-    });
+    const mac = process.platform === "darwin";
+    await scratchpad.waitForSelector(
+      mac ? "body.foli.foli-clean.foli-glass" : "body.foli.foli-clean",
+      {
+        timeout: 2000,
+      },
+    );
     const mod = process.platform === "darwin" ? "Meta" : "Control";
     const palette = scratchpad.locator(".foli-actions-search").last();
     const searchAction = async (query) => {
@@ -283,20 +442,34 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
         input.dispatchEvent(new Event("input", { bubbles: true }));
         input.dispatchEvent(new Event("change", { bubbles: true }));
       };
-      const opacity = row("Background opacity (%)").querySelector("input");
-      const background = () =>
-        p.win.getComputedStyle(body.querySelector(".app-container"))
-          .backgroundColor;
-      for (const value of [27, 68, 30]) {
-        opacity.value = String(value);
-        opacity.dispatchEvent(new Event("input", { bubbles: true }));
-        if (!p.s.glass || !background().includes(String(value / 100)))
-          throw Error("Live opacity failed: " + background());
+      if (
+        !!row("Hold to peek") !== !!p.helper?.held ||
+        !!row("Toggle Peek") === !!p.helper?.held
+      )
+        throw Error("Incorrect Peek settings");
+      if (!!row("Frosted glass") !== (p.surface !== "solid"))
+        throw Error("Incorrect native frost availability");
+      if (p.surface === "mac") {
+        const opacity = row("Background opacity (%)").querySelector("input");
+        const background = () =>
+          p.win.getComputedStyle(body.querySelector(".app-container"))
+            .backgroundColor;
+        for (const value of [27, 68, 30]) {
+          opacity.value = String(value);
+          opacity.dispatchEvent(new Event("input", { bubbles: true }));
+          if (!p.s.glass || !background().includes(String(value / 100)))
+            throw Error("Live opacity failed: " + background());
+        }
+        const frost = row("Frosted glass").querySelector(".checkbox-container");
+        frost.click();
+        if (!p.s.frost) throw Error("Frost failed");
+        frost.click();
+      } else if (
+        row("Translucent background") ||
+        row("Background opacity (%)")
+      ) {
+        throw Error("Unsupported transparency control");
       }
-      const frost = row("Frosted glass").querySelector(".checkbox-container");
-      frost.click();
-      if (!p.s.frost) throw Error("Frost failed");
-      frost.click();
       const style = row("Style").querySelector("select");
       change(style, "Paper");
       if (
@@ -306,7 +479,7 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
         !p.bw.isVisible()
       )
         throw Error("Live preview lost the open window");
-      change(style, "Glass");
+      change(style, p.surface === "mac" ? "Glass" : "Native");
       p.s.hide = false;
       p.flip("pin");
       change(size, "20");
@@ -359,6 +532,13 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
         .map((e) => [e.className, p.win.getComputedStyle(e).backgroundColor]);
       p.s.frost = true;
       p.style();
+      if (
+        p.surface === "mac" &&
+        !p.helper &&
+        p.bw.getVibrancy &&
+        p.bw.getVibrancy() !== "popover"
+      )
+        throw Error("Missing Electron vibrancy");
 
       p.leaf.view.editor.setValue("A quiet place to think.\n".repeat(32));
       for (let i = 0; i < 30 && p.bw.getBounds().height <= 220; i++)
@@ -427,12 +607,30 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       p.win.document.body.dispatchEvent(new p.win.MouseEvent("mouseenter"));
       await wait();
       log("undock");
+      p.s.dock = false;
+      const file = p.current();
+      const before = p.app.vault.getMarkdownFiles().length;
+      p.s.mode = "New";
+      p.hide();
+      await p.peek();
+      await wait();
+      if (p.hidden) throw Error("Peek unexpectedly hidden");
+      if (p.current() !== file) throw Error("Peek switched notes");
+      if (before !== p.app.vault.getMarkdownFiles().length)
+        throw Error("Peek created a note");
+      await p.peek();
+      if (!p.hidden) throw Error("Peek failed to dismiss");
+      await p.show(file);
       return results;
     });
     console.log("Checked", Object.keys(result).join(", "));
     console.log(result.bg, result.layers);
     console.log(
-      Object.entries(result).map(([k, v]) => [k, v[0]?.height, v[0]?.width]),
+      Object.entries(result).map(([k, v]) => [
+        k,
+        v?.[0]?.height,
+        v?.[0]?.width,
+      ]),
     );
     const pop = app
       .contexts()[0]
@@ -447,13 +645,14 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     console.log(root);
     const assert = require("node:assert/strict");
     const h = (k) => result[k][0].height;
-    assert(
-      result.layers.some(
-        ([name, color]) =>
-          String(name).split(" ").includes("app-container") &&
-          color.includes("0.3"),
-      ),
-    );
+    if (mac)
+      assert(
+        result.layers.some(
+          ([name, color]) =>
+            String(name).split(" ").includes("app-container") &&
+            color.includes("0.3"),
+        ),
+      );
     assert.equal(h("open"), 220, "open");
     assert(h("long") > 220);
     assert.equal(h("short"), 220, "short");
@@ -467,10 +666,12 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     assert.equal(result.reopen[2], "Scratchpad.md");
     assert(!result.panel[4]);
     assert(result.wide[0].width > result.narrow[0].width);
-    assert(result.ghost < 0.5);
+    if (process.platform !== "linux") assert(result.ghost < 0.5);
     assert(result.dock[0].width < 100);
     assert(result.undock[0].width > 260);
-    if (fs.existsSync("foli-surface.node")) assert(result.native);
+    await lifecycle();
+    if (withHelper) assert(result.native);
+    else assert(!result.native);
   } finally {
     child.kill("SIGKILL");
   }

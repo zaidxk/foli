@@ -41,15 +41,17 @@ export function actions(p: Foli): Action[] {
   add("Copy Note Link", "link", () => copyLink(p), !file);
   add("Copy as Markdown", "copy", () => copyMarkdown(p), !file);
   group = "Window";
-  add("Fit to Content", "scan", () => p.fit());
-  add(
-    (s.wide ? "Disable" : "Enable") + " Automatic Width",
-    "move-horizontal",
-    () => {
-      s.wide = !s.wide;
-      p.changed("wide");
-    },
-  );
+  if (p.canMove) {
+    add("Fit to Content", "scan", () => p.fit());
+    add(
+      (s.wide ? "Disable" : "Enable") + " Automatic Width",
+      "move-horizontal",
+      () => {
+        s.wide = !s.wide;
+        p.changed("wide");
+      },
+    );
+  }
   add(
     (s.zen ? "Exit" : "Enter") + " Zen Mode",
     "maximize",
@@ -57,13 +59,13 @@ export function actions(p: Foli): Action[] {
     false,
     process.platform === "darwin" ? "⌘⇧." : "Ctrl+Shift+.",
   );
-  add("Collapse Window", "minus", () => p.collapse());
+  if (p.canMove) add("Collapse Window", "minus", () => p.collapse());
   add(
     (p.ghost ? "Disable" : "Enable") + " Click-through",
     "mouse-pointer-2",
     () => p.setGhost(!p.ghost),
   );
-  add("Center Window", "crosshair", () => p.centerWindow());
+  if (p.canMove) add("Center Window", "crosshair", () => p.centerWindow());
   if (s.panels) {
     add("Toggle Left Panel", "panel-left", () => p.panel("left"));
     add("Toggle Right Panel", "panel-right", () => p.panel("right"));
@@ -72,7 +74,8 @@ export function actions(p: Foli): Action[] {
   add("Increase Text Size", "zoom-in", () => p.changeText(1));
   add("Decrease Text Size", "zoom-out", () => p.changeText(-1));
   add("Reset Text Size", "rotate-ccw", () => p.changeText(0));
-  add("Toggle Transparency", "blend", () => p.toggleTransparency());
+  if (p.surface === "mac")
+    add("Toggle Transparency", "blend", () => p.toggleTransparency());
   group = "General";
   add("Foli Settings", "settings", () => openSettings(p));
   add("Hide Foli", "eye-off", () => p.hide());
