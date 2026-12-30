@@ -80,3 +80,7 @@ Foli should evolve independently.
 ## References
 
 - [Raycast Notes](https://www.raycast.com/core-features/notes)
+
+## Living feature inventory
+
+For every added, changed or removed Foli feature, update `docs/feature-checklist.md` in the same change. Keep stable IDs, document availability and the entry point, add a repeatable check with its expected result, and append the change history. Update affected checks in `docs/mac-testing.md` and `docs/windows-testing.md`, the implementation log and README. Keep automated coverage separate from observed device results.
