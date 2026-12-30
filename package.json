@@ -1,0 +1,24 @@
+{
+  "name": "foli",
+  "version": "0.1.0",
+  "description": "A floating Markdown scratchpad for Obsidian Desktop",
+  "main": "main.js",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.mjs",
+    "build": "tsc && esbuild src/main.ts --bundle --platform=node --external:obsidian --external:electron --external:@electron/remote --outfile=main.js",
+    "package": "sh scripts/package.sh",
+    "mac": "sh scripts/package.sh mac",
+    "smoke": "npm run build && node tests/smoke.cjs"
+  },
+  "keywords": [],
+  "author": "Zaid",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
+    "obsidian": "^1.16.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  }
+}

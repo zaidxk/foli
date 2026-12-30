@@ -1,0 +1,845 @@
+import {
+  Plugin,
+  Notice,
+  TFile,
+  WorkspaceLeaf,
+  WorkspaceWindow,
+  MarkdownView,
+  FuzzySuggestModal,
+  Modal,
+  Setting,
+  moment,
+  setIcon,
+  FileSystemAdapter,
+} from "obsidian";
+import { join } from "node:path";
+import { bridge, restore, endpoint } from "./bridge";
+import { defaults, Preferences } from "./settings";
+import { fit, place, pathFor, Box } from "./layout";
+
+class Finder extends FuzzySuggestModal<TFile> {
+  constructor(private p: Foli) {
+    super(p.app);
+    this.setPlaceholder("Find a note…");
+  }
+  getItems() {
+    return this.app.vault
+      .getMarkdownFiles()
+      .sort((a, b) => b.stat.mtime - a.stat.mtime);
+  }
+  getItemText(f: TFile) {
+    return f.path;
+  }
+  onChooseItem(f: TFile) {
+    this.p.run(() => this.p.show(f));
+  }
+}
+
+export default class Foli extends Plugin {
+  s = structuredClone(defaults);
+  remote = bridge();
+  helper: any;
+  bw: any;
+  win?: Window;
+  leaf?: WorkspaceLeaf;
+  left?: WorkspaceLeaf;
+  right?: WorkspaceLeaf;
+  bar?: HTMLElement;
+  anchor?: Box;
+  previous = "";
+  hidden = false;
+  ghost = false;
+  mini = false;
+  tucked = false;
+  normal?: Box;
+  stopServer?: () => void;
+  keys: string[] = [];
+  cleanup: (() => void)[] = [];
+  queue = Promise.resolve();
+  dead = false;
+  frame = 0;
+  timer = 0;
+  settled = 0;
+  saveTimer = 0;
+
+  active?: TFile;
+  run(fn: () => unknown) {
+    this.queue = this.queue
+      .then(async () => {
+        if (!this.dead) await fn();
+      })
+      .catch((e) => {
+        console.error("Foli", e);
+        new Notice("Foli — " + e.message);
+      });
+    return this.queue;
+  }
+  async onload() {
+    Object.assign(this.s, await this.loadData());
+    if (
+      process.platform === "darwin" &&
+      this.app.vault.adapter instanceof FileSystemAdapter
+    ) {
+      const path = join(
+        this.app.vault.adapter.getBasePath(),
+        this.manifest.dir!,
+        "foli-surface.node",
+      );
+      try {
+        this.helper = this.remote.require(path);
+      } catch {
+        console.info("Foli running without optional native effects");
+      }
+    }
+    const command = (id: string, name: string, fn: () => unknown) =>
+      this.addCommand({
+        id,
+        name,
+        callback: () => {
+          void this.run(fn);
+        },
+      });
+    command("toggle", "Toggle scratchpad", () => this.toggle());
+    command("new", "New scratchpad", () => this.show("New"));
+    command("find", "Search and switch notes", () => new Finder(this).open());
+    command("next", "Next recent scratchpad", () => this.next());
+    command("daily", "Append to daily note", () => this.prompt("daily"));
+    command("task", "Add task", () => this.prompt("task"));
+    command("promote", "Move scratchpad to permanent note", () =>
+      this.prompt("move"),
+    );
+    command("selection", "Capture selected text", () => this.selected());
+    command("ghost", "Toggle click-through", () => this.setGhost(!this.ghost));
+    command("pill", "Collapse or expand", () => this.collapse());
+    command("fit", "Toggle automatic height", () => this.flip("dynamic"));
+    command("zen", "Toggle zen mode", () => this.flip("zen"));
+    command("pin", "Toggle always on top", () => this.flip("pin"));
+    this.addRibbonIcon("feather", "Toggle Foli", () =>
+      this.run(() => this.toggle()),
+    );
+    this.registerObsidianProtocolHandler("foli", () => {
+      void this.run(() => this.toggle());
+    });
+    this.addSettingTab(new Preferences(this));
+    this.registerEvent(
+      this.app.workspace.on("file-open", (f) => {
+        if (
+          f &&
+          this.app.workspace.activeLeaf?.getRoot() ===
+            this.app.workspace.rootSplit
+        )
+          this.active = f;
+      }),
+    );
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => {
+        if (this.win && !this.win.closed) {
+          this.style();
+          this.resize();
+        }
+      }),
+    );
+    this.app.workspace.onLayoutReady(() => {
+      if (!this.dead) {
+        this.active = this.app.workspace.getActiveFile() ?? undefined;
+        this.integrate();
+      }
+    });
+  }
+  integrate() {
+    this.stopServer?.();
+    if (this.s.port)
+      this.stopServer = endpoint(this.s.port, () =>
+        this.run(() => this.toggle()),
+      );
+    this.clearKeys();
+    const bind = (key: string, fn: () => unknown) => {
+      if (!key) return;
+      try {
+        if (
+          this.keys.includes(key) ||
+          !this.remote.globalShortcut.register(key, () => this.run(fn))
+        )
+          throw Error();
+        this.keys.push(key);
+      } catch {
+        new Notice("Foli shortcut unavailable — " + key);
+      }
+    };
+    bind(this.s.shortcut, () => this.toggle());
+    bind(this.s.selection, () => this.selected());
+    bind(this.s.peek, async () => {
+      if (!this.helper) throw Error("Peek needs the Mac helper.");
+      if (this.win && !this.hidden) return;
+      await this.show();
+      const stop = () => {
+        window.clearInterval(id);
+        this.cleanup = this.cleanup.filter((f) => f !== stop);
+      };
+      const id = window.setInterval(() => {
+        if (!this.helper.held() || this.hidden) {
+          stop();
+          this.hide();
+        }
+      }, 60);
+      this.cleanup.push(stop);
+    });
+  }
+  clearKeys() {
+    for (const key of this.keys) this.remote.globalShortcut.unregister(key);
+    this.keys = [];
+  }
+  save() {
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => this.saveData(this.s), 150);
+  }
+  flip(key: "pin" | "dynamic" | "zen") {
+    this.s[key] = !this.s[key];
+    this.changed(key);
+  }
+  changed(key: keyof typeof defaults) {
+    this.save();
+    if (["port", "shortcut", "peek", "selection"].includes(key))
+      this.integrate();
+    if (!this.win) return;
+    if (key === "dock" && !this.s.dock && this.tucked && this.normal) {
+      this.tucked = false;
+      this.bw.setMinimumSize(260, 120);
+      this.move(this.normal);
+    }
+    if (key === "panels" && this.s.panels)
+      this.run(async () => {
+        if (this.s.leftOpen && !this.left) await this.panel("left");
+        if (this.s.rightOpen && !this.right) await this.panel("right");
+      });
+    if (key === "dynamic" && !this.s.dynamic && this.anchor) {
+      this.anchor.height = this.s.manual;
+      this.move(this.anchor);
+    }
+    if (key === "panels" && !this.s.panels) {
+      this.left?.detach();
+      this.right?.detach();
+      this.left = this.right = undefined;
+    }
+    this.style();
+    this.toolbar();
+    this.resize();
+  }
+  async note(raw: string) {
+    const path = pathFor(raw),
+      v = this.app.vault;
+    const file = v.getFileByPath(path);
+    if (file) return file;
+    const folder = path.slice(0, path.lastIndexOf("/") + 1).slice(0, -1);
+    if (folder && !v.getFolderByPath(folder)) await v.createFolder(folder);
+    return v.create(path, "");
+  }
+  daily() {
+    const options = (this.app as any).internalPlugins?.plugins?.["daily-notes"]
+      ?.instance?.options;
+    return [options?.folder, moment().format(options?.format || "YYYY-MM-DD")]
+      .filter(Boolean)
+      .join("/");
+  }
+  async capture(mode: string | TFile) {
+    const s = this.s;
+    if (mode === "View") {
+      await this.leaf!.setViewState({ type: s.view, active: true });
+      return;
+    }
+    const file =
+      mode instanceof TFile
+        ? mode
+        : mode === "Active" && this.active
+          ? this.active
+          : await this.note(
+              mode === "Daily"
+                ? this.daily()
+                : mode === "New"
+                  ? [s.folder, moment().format("YYYY-MM-DD HH-mm-ss-SSS")]
+                      .filter(Boolean)
+                      .join("/")
+                  : s.note,
+            );
+    await this.leaf!.openFile(file, { active: true });
+    s.recent = [file.path, ...s.recent.filter((x) => x !== file.path)].slice(
+      0,
+      40,
+    );
+    this.save();
+  }
+  async next() {
+    const path = this.current()?.path;
+    const list = this.s.recent.filter((x) => this.app.vault.getFileByPath(x));
+    const target = list.find((x) => x !== path);
+    if (!target) return new Finder(this).open();
+    const f = this.app.vault.getFileByPath(target)!;
+    await this.show(f);
+    if (path)
+      this.s.recent = [...this.s.recent.filter((x) => x !== path), path];
+  }
+  current() {
+    return this.leaf?.view instanceof MarkdownView ? this.leaf.view.file : null;
+  }
+  async selected() {
+    const text = this.helper?.selection();
+    if (!text)
+      throw Error(
+        "No readable selection. Check the Mac helper and Accessibility permission.",
+      );
+    await this.show();
+    const view = this.leaf?.view;
+    if (!(view instanceof MarkdownView))
+      throw Error("Open a Markdown scratchpad first.");
+    const editor = view.editor;
+    editor.replaceRange(
+      (editor.getLine(editor.lastLine()) ? "\n" : "") + text + "\n",
+      { line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length },
+    );
+  }
+  prompt(kind: "task" | "daily" | "move") {
+    const file = this.current();
+    if (kind === "move" && !file) throw Error("Open a note in Foli first.");
+    const m = new Modal(this.app);
+    m.setTitle(
+      kind === "task"
+        ? "Add task"
+        : kind === "daily"
+          ? "Append to daily note"
+          : "Move " + file!.path,
+    );
+    const input = m.contentEl.createEl("input", {
+      placeholder: kind === "move" ? "Folder/Note.md" : "Write here…",
+    });
+    input.style.width = "100%";
+    const submit = () => {
+      const value = input.value.trim();
+      if (!value) return;
+      m.close();
+      this.run(async () => {
+        if (kind === "move") {
+          const dest = pathFor(value);
+          if (this.app.vault.getAbstractFileByPath(dest))
+            throw Error("Destination already exists.");
+          const folder = dest.split("/").slice(0, -1).join("/");
+          if (folder && !this.app.vault.getFolderByPath(folder))
+            await this.app.vault.createFolder(folder);
+          const old = file!.path;
+          await this.app.fileManager.renameFile(file!, dest);
+          this.s.recent = this.s.recent.map((x) => (x === old ? dest : x));
+          this.save();
+          await this.show(
+            this.s.mode === "Fixed" && pathFor(this.s.note) === old
+              ? "Fixed"
+              : "New",
+          );
+        } else {
+          const target = await this.note(
+            kind === "task" ? this.s.tasks : this.daily(),
+          );
+          await this.app.vault.process(
+            target,
+            (data) =>
+              data +
+              (data && !data.endsWith("\n") ? "\n" : "") +
+              (kind === "task"
+                ? "- [ ] "
+                : "- " + moment().format("HH:mm") + " ") +
+              value +
+              "\n",
+          );
+          new Notice("Saved to " + target.path);
+        }
+      });
+    };
+    input.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) submit();
+    };
+    new Setting(m.contentEl).addButton((b) =>
+      b
+        .setButtonText(kind === "move" ? "Move" : "Save")
+        .setCta()
+        .onClick(submit),
+    );
+    m.open();
+    input.focus();
+  }
+  async toggle() {
+    if (this.ghost) {
+      this.setGhost(false);
+      return;
+    }
+    if (this.tucked && !this.hidden && this.normal) {
+      this.tucked = false;
+      this.bw.setMinimumSize(260, 120);
+      this.move(this.normal);
+      this.resize();
+      this.bw.focus();
+      return;
+    }
+    if (this.mini && !this.hidden) {
+      this.collapse();
+      return;
+    }
+    if (this.win && !this.win.closed && !this.hidden) {
+      this.hide();
+      return;
+    }
+    await this.show();
+  }
+  async show(target?: string | TFile) {
+    const s = this.s,
+      r = this.remote;
+    if (!r) throw Error("Desktop window controls unavailable.");
+    const front = this.helper?.front() || "";
+    if (this.hidden || !this.win)
+      this.previous = front && !front.includes("obsidian") ? front : "";
+    if (!target && s.context && front && !front.includes("obsidian"))
+      target = await this.note("Foli/Contexts/" + front);
+    const cursor = r.screen.getCursorScreenPoint(),
+      display = r.screen.getDisplayNearestPoint(cursor);
+    const fresh = !this.win || this.win.closed;
+    if (fresh || this.hidden) {
+      const area = display.workArea;
+      let b = s.positions[display.id] ?? {
+        x: area.x + (area.width - 460) / 2,
+        y: area.y + 100,
+        width: 460,
+        height: s.manual,
+      };
+      if (s.cursor) b = { ...b, x: cursor.x - 32, y: cursor.y - 18 };
+      this.anchor = place(area, b);
+    }
+    if (fresh) {
+      this.release();
+      const b = this.anchor!;
+      this.leaf = this.app.workspace.openPopoutLeaf({
+        x: b.x,
+        y: b.y,
+        size: { width: b.width, height: b.height },
+      });
+      const win = (this.leaf.getContainer() as WorkspaceWindow).win;
+      this.win = win;
+      for (let i = 0; i < 60 && !this.bw; i++) {
+        this.bw = (win as any).electron?.remote?.getCurrentWindow();
+        if (!this.bw) await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      if (!this.bw || this.dead) {
+        this.release();
+        win.close();
+        throw Error("Could not attach to the popout.");
+      }
+      this.attach();
+    }
+    if (this.tucked && this.normal) {
+      this.tucked = false;
+      this.bw.setMinimumSize(260, 120);
+      this.move(this.normal);
+    }
+    if (this.mini) {
+      this.hidden = false;
+      this.collapse();
+    }
+    this.setGhost(false);
+    if (fresh || this.hidden) this.move(this.anchor!);
+    this.hidden = false;
+    if (target || fresh || s.reapply || s.mode === "Active" || s.mode === "New")
+      await this.capture(target ?? s.mode);
+    if (fresh && s.panels) {
+      if (s.leftOpen) await this.panel("left");
+      if (s.rightOpen) await this.panel("right");
+    }
+    this.style();
+    this.toolbar();
+    this.bw.show();
+    this.bw.focus();
+    this.resize();
+    if (this.leaf?.view instanceof MarkdownView) this.leaf.view.editor.focus();
+  }
+  hide() {
+    if (!this.bw || this.hidden) return;
+    this.setGhost(false);
+    this.hidden = true;
+    this.bw.hide();
+    restore(this.previous);
+    this.previous = "";
+  }
+  async panel(side: "left" | "right") {
+    const existing = this[side],
+      s = this.s;
+    if (existing) {
+      existing.detach();
+      this[side] = undefined;
+    } else {
+      const leaf = this.app.workspace.createLeafBySplit(
+        this.leaf!,
+        "vertical",
+        side === "left",
+      );
+      this[side] = leaf;
+      await leaf.setViewState({ type: s[side], active: false });
+      const el = leaf.view.containerEl.closest<HTMLElement>(".workspace-tabs");
+      if (el)
+        el.style.flex =
+          "0 1 " + s[(side + "Width") as "leftWidth" | "rightWidth"] + "px";
+    }
+    s[side === "left" ? "leftOpen" : "rightOpen"] = !!this[side];
+    this.save();
+    this.style();
+  }
+  toolbar() {
+    this.bar?.remove();
+    const bar = (this.bar = this.win!.document.body.createDiv({
+      cls: "foli-bar",
+    }));
+    const button = (
+      icon: string,
+      title: string,
+      fn: () => unknown,
+      on = false,
+    ) => {
+      const b = bar.createEl("button", {
+        cls: "clickable-icon",
+        attr: { "aria-label": title, title: title },
+      });
+      setIcon(b, icon);
+      b.toggleClass("is-active", on);
+      b.onclick = () => this.run(fn);
+    };
+    if (this.mini) {
+      button("feather", "Expand Foli", () => this.collapse());
+      bar.createSpan({ text: "Foli" }).onclick = () => this.collapse();
+      return;
+    }
+    if (this.s.panels)
+      button("panel-left", "Left panel", () => this.panel("left"), !!this.left);
+    button("feather", "Switch notes", () => new Finder(this).open());
+    button("plus", "New note", () => this.show("New"));
+    bar.createDiv({ cls: "foli-drag" }).ondblclick = () => this.collapse();
+    button("pin", "Always on top", () => this.flip("pin"), this.s.pin);
+    button(
+      "move-vertical",
+      "Fit height",
+      () => this.flip("dynamic"),
+      this.s.dynamic,
+    );
+    button("minus", "Collapse", () => this.collapse());
+    if (this.s.panels)
+      button(
+        "panel-right",
+        "Right panel",
+        () => this.panel("right"),
+        !!this.right,
+      );
+    button("x", "Hide", () => this.hide());
+  }
+  setGhost(on: boolean) {
+    if (!this.bw) return;
+    this.ghost = on;
+    this.bw.setIgnoreMouseEvents(on);
+    this.bw.setOpacity(on ? 0.42 : 1);
+    if (on)
+      new Notice("Use Toggle Foli or obsidian://foli to restore interaction.");
+  }
+  collapse() {
+    if (!this.bw || this.hidden || this.tucked) return;
+    this.mini = !this.mini;
+    this.win!.document.body.toggleClass("foli-mini", this.mini);
+    if (this.mini) {
+      this.normal = this.bw.getBounds();
+      this.bw.setMinimumSize(96, 36);
+      this.move({ ...this.normal!, width: 112, height: 42 });
+    } else if (this.normal) {
+      this.bw.setMinimumSize(260, 120);
+      this.move(this.normal);
+      this.resize();
+    }
+    this.toolbar();
+  }
+  style() {
+    if (!this.bw || this.bw.isDestroyed() || !this.win) return;
+    const body = this.win.document.body,
+      s = this.s,
+      bw = this.bw;
+    body.addClass("foli");
+    body.toggleClass("foli-clean", s.hideTabs);
+    body.toggleClass("foli-zen", s.zen);
+    body.dataset.foli = s.preset;
+    const glass =
+      s.glass &&
+      process.platform === "darwin" &&
+      !!this.current() &&
+      body.querySelectorAll(".workspace-leaf").length === 1;
+    body.toggleClass("foli-glass", glass);
+    for (const [k, v] of Object.entries({
+      tint: s.tint + "%",
+      size: s.size + "px",
+      pad: s.padding + "px",
+      radius: s.radius + "px",
+      font: s.font || "var(--font-text)",
+    }))
+      body.style.setProperty("--foli-" + k, v);
+    bw.setAlwaysOnTop(s.pin);
+    bw.setVisibleOnAllWorkspaces(s.spaces, { visibleOnFullScreen: s.spaces });
+    if (process.platform === "darwin") {
+      bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini);
+      bw.setBackgroundColor(
+        glass
+          ? "#00000000"
+          : this.win
+              .getComputedStyle(body)
+              .getPropertyValue("--background-primary")
+              .trim()
+              .match(/^#[a-f0-9]{6}$/i)?.[0] ||
+              (body.hasClass("theme-dark") ? "#202020" : "#ffffff"),
+      );
+      const native = this.helper?.surface(
+        bw.getNativeWindowHandle(),
+        glass,
+        s.frost,
+      );
+      if (!native) bw.setVibrancy(glass && s.frost ? "sidebar" : null);
+    }
+    this.remote
+      .getCurrentWindow()
+      .webContents.setBackgroundThrottling?.(!s.awake);
+  }
+  area() {
+    return this.remote.screen.getDisplayMatching(this.bw.getBounds());
+  }
+  move(b: Box) {
+    window.clearTimeout(this.settled);
+    this.settled = window.setTimeout(() => {
+      this.settled = 0;
+    }, 120);
+    this.bw.setBounds(b);
+  }
+  remember() {
+    if (
+      !this.bw ||
+      this.settled ||
+      this.mini ||
+      this.tucked ||
+      this.hidden ||
+      this.bw.isDestroyed()
+    )
+      return;
+    const display = this.area(),
+      raw = this.bw.getBounds(),
+      b = place(display.workArea, raw, this.s.snap);
+    if (raw.x !== b.x || raw.y !== b.y) this.move(b);
+    if (!this.s.dynamic) this.s.manual = b.height;
+    this.anchor = { ...b };
+    this.s.positions[display.id] = { ...b };
+    this.save();
+    this.resize();
+  }
+  resize() {
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => this.measure(), 36);
+  }
+  measure() {
+    if (
+      !this.s.dynamic ||
+      this.hidden ||
+      this.tucked ||
+      this.mini ||
+      !this.current() ||
+      !this.win ||
+      !this.anchor ||
+      this.bw.isDestroyed()
+    )
+      return;
+    const el = this.leaf!.view.containerEl;
+    const content = el.querySelector<HTMLElement>(
+      ".cm-content, .markdown-preview-sizer",
+    );
+    if (!content) return;
+    const lines = Array.from(content.querySelectorAll<HTMLElement>(".cm-line"));
+    const h =
+      content.getBoundingClientRect().height +
+      el.getBoundingClientRect().top +
+      this.s.padding;
+    let line = 0;
+    if (this.s.wide) {
+      const ctx = this.win.document.createElement("canvas").getContext("2d")!;
+      ctx.font = this.win.getComputedStyle(lines[0] ?? content).font;
+      for (const l of lines)
+        line = Math.max(line, ctx.measureText(l.innerText).width);
+    }
+    const target = fit(
+      this.area().workArea,
+      this.anchor,
+      h,
+      line + this.s.padding * 2 + 38,
+      this.s.wide,
+    );
+
+    window.cancelAnimationFrame(this.frame);
+    const tick = () => {
+      if (
+        !this.bw ||
+        this.bw.isDestroyed() ||
+        !this.s.dynamic ||
+        this.mini ||
+        this.tucked ||
+        this.hidden
+      )
+        return;
+      const b = this.bw.getBounds();
+      const step = (x: number, y: number) =>
+        Math.abs(y - x) < 4 ||
+        this.win!.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? y
+          : Math.round(x + (y - x) * 0.36);
+      const next = {
+        x: step(b.x, target.x),
+        y: step(b.y, target.y),
+        width: step(b.width, target.width),
+        height: step(b.height, target.height),
+      };
+      if (Object.keys(next).every((k) => b[k] === next[k as keyof Box])) return;
+      this.move(next);
+      if (
+        Object.keys(next).some(
+          (k) => next[k as keyof Box] !== target[k as keyof Box],
+        )
+      )
+        this.frame = window.requestAnimationFrame(tick);
+    };
+    tick();
+  }
+  attach() {
+    const w = this.win!,
+      bw = this.bw;
+    bw.setMinimumSize(260, 120);
+    const on = (name: string, cb: () => void) => {
+      bw.on(name, cb);
+      this.cleanup.push(() => {
+        if (!bw.isDestroyed()) bw.removeListener(name, cb);
+      });
+    };
+    let debounce = 0,
+      dock = 0;
+    const changed = () => {
+      if (this.settled) return;
+      window.clearTimeout(debounce);
+      debounce = window.setTimeout(() => this.remember(), 160);
+    };
+    on("move", changed);
+    on("resize", changed);
+    on("blur", () => {
+      if (this.s.hide && !this.ghost && !this.mini && !this.hidden) {
+        this.previous = "";
+        this.hide();
+      }
+    });
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !w.document.querySelector(
+          ".modal-container,.suggestion-container,.menu,.popover,.prompt",
+        )
+      ) {
+        e.preventDefault();
+        this.hide();
+      }
+    };
+    w.addEventListener("keydown", key);
+    const leave = () => {
+      if (!this.s.dock || this.mini || this.hidden || this.tucked) return;
+      window.clearTimeout(dock);
+      dock = window.setTimeout(() => {
+        if (!this.bw || this.mini || this.hidden || this.tucked || !this.s.dock)
+          return;
+        const b = bw.getBounds(),
+          a = this.area().workArea;
+        this.normal = b;
+        this.tucked = true;
+        bw.setMinimumSize(14, 120);
+        this.move({
+          ...b,
+          x: b.x + b.width / 2 < a.x + a.width / 2 ? a.x : a.x + a.width - 14,
+          width: 14,
+        });
+      }, 450);
+    };
+    const enter = () => {
+      window.clearTimeout(dock);
+      if (this.tucked && this.normal) {
+        this.tucked = false;
+        bw.setMinimumSize(260, 120);
+        this.move(this.normal);
+        this.resize();
+      }
+    };
+    w.document.body.addEventListener("mouseleave", leave);
+    w.document.body.addEventListener("mouseenter", enter);
+    const sizeObserver = new ResizeObserver(() => this.resize());
+    let watched: Element | null = null;
+    const observer = new MutationObserver(() => {
+      const content =
+        this.leaf?.view.containerEl.querySelector(
+          ".cm-content, .markdown-preview-sizer",
+        ) ?? null;
+      if (content !== watched) {
+        sizeObserver.disconnect();
+        if (content) sizeObserver.observe(content);
+        watched = content;
+      }
+      this.resize();
+    });
+    observer.observe(w.document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    const widths = () => {
+      for (const side of ["left", "right"] as const) {
+        const width = this[side]?.view.containerEl.offsetWidth;
+        if (width) {
+          this.s[side === "left" ? "leftWidth" : "rightWidth"] = width;
+          this.save();
+        }
+      }
+    };
+    w.addEventListener("mouseup", widths);
+    const close = () => this.release();
+    w.addEventListener("unload", close);
+    this.cleanup.push(() => {
+      observer.disconnect();
+      sizeObserver.disconnect();
+      window.clearTimeout(debounce);
+      window.clearTimeout(dock);
+      w.removeEventListener("unload", close);
+      w.removeEventListener("keydown", key);
+      w.removeEventListener("mouseup", widths);
+      w.document.body.removeEventListener("mouseleave", leave);
+      w.document.body.removeEventListener("mouseenter", enter);
+    });
+  }
+  release() {
+    window.cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.timer);
+    window.clearTimeout(this.settled);
+    this.settled = 0;
+    this.cleanup.splice(0).forEach((fn) => fn());
+    if (this.bw)
+      this.remote
+        .getCurrentWindow()
+        .webContents.setBackgroundThrottling?.(true);
+    this.bw = this.leaf = this.win = this.left = this.right = undefined;
+    this.mini = this.hidden = this.ghost = this.tucked = false;
+  }
+  onunload() {
+    this.dead = true;
+    this.stopServer?.();
+    this.clearKeys();
+    window.clearTimeout(this.saveTimer);
+    void this.saveData(this.s);
+    const w = this.win;
+    this.release();
+    w?.close();
+  }
+}

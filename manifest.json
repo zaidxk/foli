@@ -1,0 +1,9 @@
+{
+  "id": "foli",
+  "name": "Foli",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.0",
+  "description": "Capture Markdown in a floating, content-sized scratchpad.",
+  "author": "Zaid",
+  "isDesktopOnly": true
+}

@@ -1,0 +1,137 @@
+body.foli {
+  --foli-bg: var(--background-primary);
+  --foli-fg: var(--text-normal);
+  --foli-accent: var(--interactive-accent);
+  background: transparent !important;
+}
+body.foli[data-foli="Paper"] {
+  --foli-bg: #faf4e7;
+  --foli-fg: #44392c;
+  --foli-accent: #ad582b;
+}
+body.foli[data-foli="Midnight"] {
+  --foli-bg: #121928;
+  --foli-fg: #e0e7ff;
+  --foli-accent: #91acf9;
+}
+body.foli[data-foli="Minimal"] {
+  --foli-bg: #f8f9f8;
+  --foli-fg: #202622;
+  --foli-accent: #197152;
+}
+body.foli .app-container {
+  border-radius: var(--foli-radius);
+  overflow: hidden;
+  background: var(--foli-bg) !important;
+  padding-top: 34px;
+}
+body.foli-glass .app-container {
+  background: color-mix(
+    in srgb,
+    var(--foli-bg) var(--foli-tint),
+    transparent
+  ) !important;
+}
+body.foli
+  :is(
+    .horizontal-main-container,
+    .workspace,
+    .workspace-split,
+    .workspace-tabs,
+    .workspace-tab-container,
+    .workspace-leaf,
+    .workspace-leaf-content,
+    .view-content,
+    .markdown-source-view,
+    .cm-editor,
+    .cm-scroller,
+    .markdown-reading-view,
+    .markdown-preview-view
+  ) {
+  background: transparent !important;
+}
+.foli-clean
+  :is(
+    .workspace-tab-header-container,
+    .view-header,
+    .titlebar,
+    .status-bar,
+    .workspace-ribbon,
+    .sidebar-toggle-button,
+    .inline-title
+  ) {
+  display: none !important;
+}
+.foli .markdown-source-view.mod-cm6 .cm-scroller {
+  padding: 0 var(--foli-pad) !important;
+  font: var(--foli-size)/1.55 var(--foli-font);
+  color: var(--foli-fg);
+}
+.foli .markdown-source-view.mod-cm6 .cm-content {
+  padding: 0 !important;
+  min-height: 0 !important;
+  align-self: flex-start;
+  caret-color: var(--foli-accent);
+}
+.foli .cm-sizer {
+  min-height: 0 !important;
+}
+.foli .cm-line {
+  color: var(--foli-fg);
+}
+.foli-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 9px;
+  z-index: 30;
+  -webkit-app-region: drag;
+  color: var(--foli-fg);
+}
+.foli:not(.foli-clean) .foli-bar {
+  padding-left: 80px;
+}
+.foli-drag {
+  flex: 1;
+  height: 100%;
+}
+.foli-bar button.clickable-icon {
+  padding: 5px;
+  opacity: 0.28;
+  color: inherit;
+  -webkit-app-region: no-drag;
+  transition: opacity 140ms;
+}
+.foli-bar button.is-active {
+  color: var(--foli-accent);
+  opacity: 0.65;
+}
+.foli-bar:hover button.clickable-icon,
+.foli-bar button:focus-visible {
+  opacity: 1;
+}
+.foli-bar svg {
+  width: 15px;
+  height: 15px;
+}
+.foli-zen:not(.foli-mini) .foli-bar button,
+.foli-mini .horizontal-main-container {
+  display: none;
+}
+.foli-mini .foli-bar {
+  justify-content: center;
+  height: 100%;
+  padding: 0 !important;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.foli-mini .foli-bar span {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+.foli-mini .foli-bar button.clickable-icon {
+  opacity: 1;
+}

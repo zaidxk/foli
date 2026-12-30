@@ -1,0 +1,187 @@
+import { PluginSettingTab, Setting } from "obsidian";
+import type Foli from "./main";
+import type { Box } from "./layout";
+export const defaults = {
+  mode: "Fixed",
+  note: "Scratchpad.md",
+  folder: "Foli",
+  tasks: "Tasks.md",
+  view: "outline",
+  reapply: false,
+  dynamic: true,
+  wide: false,
+  manual: 220,
+  pin: true,
+  spaces: true,
+  hideTabs: true,
+  awake: false,
+  glass: true,
+  frost: false,
+  tint: 30,
+  preset: "Glass",
+  font: "",
+  size: 16,
+  padding: 22,
+  radius: 14,
+  zen: false,
+  cursor: false,
+  snap: true,
+  dock: false,
+  hide: false,
+  left: "file-explorer",
+  right: "backlink",
+  panels: false,
+  leftOpen: false,
+  rightOpen: false,
+  leftWidth: 210,
+  rightWidth: 210,
+  shortcut: "",
+  peek: "",
+  selection: "",
+  port: 0,
+  context: false,
+  positions: {} as Record<string, Box>,
+  recent: [] as string[],
+};
+export class Preferences extends PluginSettingTab {
+  constructor(public plugin: Foli) {
+    super(plugin.app, plugin);
+  }
+  display() {
+    const el = this.containerEl;
+    el.empty();
+    const p = this.plugin,
+      s = p.s;
+    const section = (name: string) =>
+      new Setting(el).setName(name).setHeading();
+    function field(
+      key: keyof typeof defaults,
+      name: string,
+      desc = "",
+      choices?: string[],
+      range?: number[],
+    ) {
+      const row = new Setting(el).setName(name).setDesc(desc);
+      const v = s[key];
+      const update = (value: unknown) => {
+        Object.assign(s, { [key]: value });
+        p.changed(key);
+      };
+      if (choices)
+        row.addDropdown((c) =>
+          c
+            .addOptions(Object.fromEntries(choices.map((x) => [x, x])))
+            .setValue(String(v))
+            .onChange(update),
+        );
+      else if (range)
+        row.addSlider((c) =>
+          c
+            .setLimits(range[0], range[1], 1)
+            .setDynamicTooltip()
+            .setValue(Number(v))
+            .onChange(update),
+        );
+      else if (typeof v === "boolean")
+        row.addToggle((c) => c.setValue(v).onChange(update));
+      else
+        row.addText((c) => {
+          c.setValue(String(v));
+          c.inputEl.onchange = () => {
+            const text = c.getValue().trim();
+            if (key === "port" && (!/^\d+$/.test(text) || +text > 65535)) {
+              c.setValue(String(v));
+              return;
+            }
+            update(key === "port" ? +text : text);
+          };
+        });
+    }
+    section("Capture");
+    field("mode", "Open on launch", "", [
+      "Fixed",
+      "Active",
+      "New",
+      "Daily",
+      "View",
+    ]);
+    field("note", "Fixed note");
+    field("folder", "Folder for new notes");
+    field("tasks", "Task inbox");
+    field(
+      "view",
+      "View ID",
+      "Use a registered view such as outline or calendar.",
+    );
+    field("reapply", "Refresh capture on every show");
+    field(
+      "context",
+      "Separate notes by foreground app",
+      "Mac helper required. Overrides capture mode for other apps.",
+    );
+    section("Window");
+    field("dynamic", "Fit height to content");
+    field("wide", "Fit width too", "Applies while fitting height.");
+    field("pin", "Always on top");
+    field("spaces", "Show on all Spaces");
+    field("cursor", "Open at pointer");
+    field("snap", "Snap to nearby edges");
+    field(
+      "dock",
+      "Dock on the nearest side",
+      "Move away to tuck the window. Hover over its edge to reveal.",
+    );
+    field("hide", "Hide on blur");
+    field("hideTabs", "Hide tabs");
+    field(
+      "awake",
+      "Keep main window awake",
+      "Disables background throttling while Foli is open.",
+    );
+    section("Appearance");
+    field("preset", "Style", "", [
+      "Glass",
+      "Paper",
+      "Midnight",
+      "Minimal",
+      "Native",
+    ]);
+    field(
+      "glass",
+      "Translucent background",
+      "For a single Markdown pane on Mac.",
+    );
+    field("frost", "Frosted glass");
+    field("tint", "Background opacity (%)", "", undefined, [0, 100]);
+    field("font", "Font family", "Leave blank for the vault default.");
+    field("size", "Text size", "", undefined, [12, 30]);
+    field("padding", "Editor inset", "", undefined, [4, 60]);
+    field("radius", "Corner radius", "", undefined, [0, 32]);
+    field("zen", "Zen mode", "Hide controls. Use the command palette to exit.");
+    section("Side panels");
+    field("panels", "Show panel controls");
+    field("left", "Left view ID");
+    field("right", "Right view ID");
+    section("Integrations");
+    field(
+      "shortcut",
+      "Global toggle",
+      "Optional. Example CommandOrControl+Shift+Space. Only enable in one vault.",
+    );
+    field(
+      "peek",
+      "Hold to peek",
+      "Mac helper. Use a modified shortcut and release the modifiers to hide.",
+    );
+    field(
+      "selection",
+      "Capture selected text",
+      "Mac helper. Requires Accessibility access for Obsidian.",
+    );
+    field(
+      "port",
+      "Local toggle port",
+      "0 disables the server. Local programs can toggle Foli at /toggle.",
+    );
+  }
+}
