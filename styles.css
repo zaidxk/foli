@@ -25,10 +25,14 @@ body.foli .app-container {
   background: var(--foli-bg) !important;
   padding-top: 34px;
 }
+body.foli-frost[data-foli="Midnight"],
+body.foli-frost.theme-dark:is([data-foli="Glass"], [data-foli="Native"]) {
+  --foli-surface: color-mix(in srgb, var(--foli-bg) 96%, white);
+}
 body.foli-glass .app-container {
   background: color-mix(
     in srgb,
-    var(--foli-bg) var(--foli-tint),
+    var(--foli-surface, var(--foli-bg)) var(--foli-tint),
     transparent
   ) !important;
 }

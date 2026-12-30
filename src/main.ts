@@ -849,8 +849,13 @@ export default class Foli extends Plugin {
       body.querySelectorAll(".workspace-leaf").length === 1;
     this.glassActive = glass;
     body.toggleClass("foli-glass", glass);
+    const frost = glass && s.frost;
+    body.toggleClass("foli-frost", frost);
+    // Weight the note color over the native material (30% becomes 62%).
+    // Keep both slider endpoints and leave the saved opacity untouched.
+    const tint = frost ? (380 * s.tint) / (100 + 2.8 * s.tint) : s.tint;
     for (const [k, v] of Object.entries({
-      tint: s.tint + "%",
+      tint: tint + "%",
       size: s.size + "px",
       pad: s.padding + "px",
       radius: s.radius + "px",
@@ -885,7 +890,7 @@ export default class Foli extends Plugin {
           glass,
           s.frost,
         );
-        if (!native) bw.setVibrancy(glass && s.frost ? "sidebar" : null);
+        if (!native) bw.setVibrancy(glass && s.frost ? "popover" : null);
       }
     }
     if (!key || key === "awake")

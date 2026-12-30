@@ -178,7 +178,10 @@ test("live appearance and window preferences reach the popout", () => {
   assert(!classes.has("foli-clean"));
   assert.equal(body.dataset.foli, "Paper");
   assert.deepEqual(Object.fromEntries(values), {
-    "--foli-tint": "47%",
+    "--foli-tint":
+      process.platform === "darwin"
+        ? (380 * 47) / (100 + 2.8 * 47) + "%"
+        : "47%",
     "--foli-size": "19px",
     "--foli-font": "Georgia",
     "--foli-radius": "10px",
@@ -187,6 +190,22 @@ test("live appearance and window preferences reach the popout", () => {
   if (process.platform === "darwin") {
     assert.equal(buttons, true);
     assert.deepEqual(surface, [true, true]);
+    assert(classes.has("foli-frost"));
+    for (const [input, expected] of [
+      [0, 0],
+      [100, 100],
+      [30, 62],
+    ]) {
+      p.s.tint = input;
+      p.style("tint");
+      assert.equal(Math.round(parseFloat(values.get("--foli-tint"))), expected);
+      assert.equal(p.s.tint, input);
+    }
+    p.s.frost = false;
+    p.style("frost");
+    assert.equal(values.get("--foli-tint"), "30%");
+    assert(!classes.has("foli-frost"));
+    p.s.frost = true;
     p.s.glass = false;
     p.changed("glass");
     assert.deepEqual(surface, [false, true]);

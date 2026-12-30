@@ -20,7 +20,7 @@ static napi_value surface(napi_env env,napi_callback_info info){
     effect.identifier=@"foli.material";
     effect.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     effect.blendingMode=NSVisualEffectBlendingModeBehindWindow;
-    effect.material=NSVisualEffectMaterialSidebar;
+    effect.material=NSVisualEffectMaterialPopover;
     effect.state=NSVisualEffectStateActive;
     [v addSubview:effect positioned:NSWindowBelow relativeTo:nil];
    }
