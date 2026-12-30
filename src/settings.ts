@@ -40,7 +40,9 @@ export const defaults = {
   selection: "",
   port: 0,
   context: false,
+  counter: "words" as "words" | "characters",
   positions: {} as Record<string, Box>,
+  pinned: [] as string[],
   recent: [] as string[],
 };
 export class Preferences extends PluginSettingTab {
@@ -141,7 +143,6 @@ export class Preferences extends PluginSettingTab {
     section("Window");
     field("dynamic", "Fit height to content");
     field("wide", "Fit width too", "Applies while fitting height.");
-    field("pin", "Always on top");
     field("spaces", "Show on all Spaces");
     field("cursor", "Open at pointer");
     field("snap", "Snap to nearby edges");
@@ -150,7 +151,6 @@ export class Preferences extends PluginSettingTab {
       "Dock on the nearest side",
       "Move away to tuck the window. Hover over its edge to reveal.",
     );
-    field("hide", "Hide on blur", "Only applies when Always on top is off.");
     field("hideTabs", "Hide tabs");
     field(
       "awake",
@@ -202,5 +202,8 @@ export class Preferences extends PluginSettingTab {
       "Local toggle port",
       "0 disables the server. Local programs can toggle Foli at /toggle.",
     );
+    section("Advanced");
+    field("pin", "Always on top", "Keep Foli above other apps.");
+    field("hide", "Hide on blur", "Only applies when Always on top is off.");
   }
 }

@@ -23,7 +23,13 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
 (async () => {
   const child = require("child_process").spawn(
     "/Applications/Obsidian.app/Contents/MacOS/Obsidian",
-    ["--user-data-dir=" + root, "--remote-debugging-port=0"],
+    [
+      "--user-data-dir=" + root,
+      "--remote-debugging-port=0",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--disable-backgrounding-occluded-windows",
+    ],
     { stdio: "ignore" },
   );
   try {
@@ -104,18 +110,135 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       window.app.plugins.plugins.foli.leaf.view.editor.getValue(),
     );
     if (typed !== "XabcZ") throw Error("Click-to-edit failed: " + typed);
+    await scratchpad.evaluate(() =>
+      document.body.classList.remove("foli", "foli-clean", "foli-glass"),
+    );
+    await scratchpad.waitForSelector("body.foli.foli-clean.foli-glass", {
+      timeout: 2000,
+    });
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    const palette = scratchpad.locator(".foli-actions-search").last();
+    const searchAction = async (query) => {
+      await scratchpad.keyboard.press(mod + "+Shift+k");
+      await palette.waitFor({ timeout: 3000 });
+      await palette.fill(query);
+    };
+    const runAction = async (query) => {
+      await searchAction(query);
+      await palette.press("Enter");
+      await page.evaluate(() => window.app.plugins.plugins.foli.queue);
+    };
+    await searchAction("pin note");
+    const color = await scratchpad
+      .locator(".foli-actions")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    if (color.includes("rgba") || color === "transparent")
+      throw Error("Translucent actions panel: " + color);
+    await palette.press("Escape");
+    if (await palette.inputValue()) throw Error("Action search did not clear");
+    await palette.press("Escape");
+    await runAction("pin note");
+    const pins = () =>
+      page.evaluate(() => window.app.plugins.plugins.foli.s.pinned);
+    if ((await pins())[0] !== "Scratchpad.md") throw Error("Pin failed");
+    await runAction("unpin note");
+    if ((await pins()).length) throw Error("Unpin failed");
+    await runAction("enter zen");
+    await scratchpad.waitForSelector("body.foli-zen", { timeout: 3000 });
+    await scratchpad.keyboard.press(mod + "+Shift+Period");
+    await scratchpad.waitForSelector("body.foli-zen", {
+      state: "detached",
+      timeout: 3000,
+    });
+    const title = scratchpad.locator(".foli-title");
+    const rename = async (name) => {
+      await title.click({ timeout: 3000 });
+      const input = scratchpad.locator(".foli-bar input");
+      await input.fill(name, { timeout: 3000 });
+      await input.press("Enter");
+      await page.waitForFunction(
+        (name) => window.app.plugins.plugins.foli.current()?.basename === name,
+        name,
+        { timeout: 3000 },
+      );
+    };
+    await rename("Renamed");
+    await rename("Scratchpad");
+    const counter = scratchpad.locator(".foli-counter");
+    await page.evaluate(() =>
+      window.app.plugins.plugins.foli.leaf.view.editor.setSelection(
+        { line: 0, ch: 0 },
+        { line: 0, ch: 2 },
+      ),
+    );
+    await counter.click({ timeout: 3000 });
+    await scratchpad.waitForFunction(
+      () =>
+        document
+          .querySelector(".foli-counter")
+          ?.textContent.includes("2 / 5 char"),
+      null,
+      { timeout: 3000 },
+    );
+    await counter.click();
+    const currentPath = () =>
+      page.evaluate(() => window.app.plugins.plugins.foli.current()?.path);
+    await runAction("duplicate note");
+    const copy = await currentPath();
+    if (!copy || copy === "Scratchpad.md") throw Error("No duplicate");
+    await runAction("go back");
+    if ((await currentPath()) !== "Scratchpad.md") throw Error("Back failed");
+    await runAction("go forward");
+    if ((await currentPath()) !== copy) throw Error("Forward failed");
+    await runAction("move note to trash");
+    const modalHost = await Promise.any(
+      [page, scratchpad].map(async (host) => {
+        await host
+          .getByRole("button", { name: "Cancel", exact: true })
+          .waitFor({ timeout: 5000 });
+        return host;
+      }),
+    );
+    await modalHost
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click({ timeout: 4000 });
+    await scratchpad.bringToFront();
+    if ((await currentPath()) !== copy)
+      throw Error("Trash cancellation changed note");
+    await runAction("go back");
+    await runAction("find in note");
+    await scratchpad
+      .locator(".document-search-container input:visible")
+      .first()
+      .waitFor({ timeout: 3000 });
+    await scratchpad.keyboard.press("Escape");
+    await scratchpad.waitForTimeout(500);
+    if (await page.evaluate(() => window.app.plugins.plugins.foli.hidden))
+      throw Error("Escape in search hid Foli");
+    await scratchpad.bringToFront();
+    await page.evaluate(() => window.app.plugins.plugins.foli.bw.focus());
+    await page.waitForFunction(
+      () => {
+        const p = window.app.plugins.plugins.foli;
+        return p.bw.isFocused() && !p.settled;
+      },
+      null,
+      { timeout: 5000 },
+    );
     const position = () =>
       page.evaluate(() => window.app.plugins.plugins.foli.bw.getPosition());
     const [x, y] = await position();
-    await scratchpad.mouse.move(200, 15);
+
+    await scratchpad.mouse.move(85, 15);
     await scratchpad.mouse.down();
-    await scratchpad.mouse.move(248, 47);
+    await scratchpad.mouse.move(133, 47, { steps: 5 });
     await scratchpad.mouse.up();
     await page.waitForTimeout(450);
     const [movedX, movedY] = await position();
-    await page.bringToFront();
     if (movedX === x || movedY === y)
-      throw Error("Toolbar drag did not move the popout");
+      throw Error(
+        "Toolbar drag did not move the popout " + [x, y, movedX, movedY],
+      );
     await page.evaluate(async () => {
       const { setting, plugins } = window.app;
       const p = plugins.plugins.foli;
@@ -123,6 +246,8 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       const original = p.win;
       p.s.hide = true;
       const main = p.remote.getCurrentWindow();
+      // Simulate a popout losing its native window level before focus changes.
+      p.bw.setAlwaysOnTop(false);
       main.focus();
       await new Promise((resolve) => setTimeout(resolve, 500));
       if (!main.isFocused()) throw Error("Obsidian did not receive test focus");
@@ -243,12 +368,15 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       await wait(900);
       await waitHeight(220);
       log("short");
-      p.flip("dynamic");
       await wait(300);
+      p.bw.emit("will-resize");
       p.bw.setBounds({ height: 370 });
       await wait();
+      if (p.s.dynamic) throw Error("Window resize did not pause fitting");
+      p.leaf.view.editor.setValue("Still manually sized");
+      await wait();
       log("manual");
-      p.flip("dynamic");
+      p.fit();
       await wait(1100);
       await waitHeight(220);
       log("fit");

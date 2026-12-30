@@ -209,3 +209,134 @@ test("preferences reveal only automatically hidden windows without taking focus"
   assert.equal(p.hidden, false);
   assert.equal(p.hiddenOnBlur, false);
 });
+
+test("rename follows fixed note, pins and recent entries without changing window pin", () => {
+  const p = new plugin.exports.default();
+  p.save = () => {};
+  p.s.pin = false;
+  p.s.pinned = ["Scratchpad.md"];
+  p.s.recent = ["Other.md", "Scratchpad.md"];
+  p.trackPath("Scratchpad.md", "Ideas.md");
+  assert.equal(p.s.note, "Ideas.md");
+  assert.deepEqual(p.s.pinned, ["Ideas.md"]);
+  assert.deepEqual(p.s.recent, ["Other.md", "Ideas.md"]);
+  p.trackPath("Ideas.md");
+  assert.deepEqual(p.s.pinned, []);
+  assert.deepEqual(p.s.recent, ["Other.md"]);
+  assert.equal(p.s.pin, false);
+});
+
+test("window actions fit, center, change text, and toggle transparency", () => {
+  const p = new plugin.exports.default();
+  const calls = [];
+  p.save = () => calls.push("save");
+  p.toolbar = () => calls.push("toolbar");
+  p.resize = () => calls.push("resize");
+  p.s.dynamic = false;
+  p.fit();
+  assert.equal(p.s.dynamic, true);
+  assert.deepEqual(calls, ["save", "toolbar", "resize"]);
+
+  const display = {
+    id: 7,
+    workArea: { x: -1200, y: 40, width: 1200, height: 800 },
+  };
+  let moved;
+  p.area = () => display;
+  p.bw = {
+    isDestroyed: () => false,
+    getBounds: () => ({ x: -1100, y: 100, width: 460, height: 220 }),
+  };
+  p.move = (bounds) => (moved = bounds);
+  p.centerWindow();
+  assert.deepEqual(moved, { x: -830, y: 330, width: 460, height: 220 });
+  assert.deepEqual(p.s.positions[7], moved);
+
+  const changed = [];
+  p.changed = (key) => changed.push(key);
+  p.s.size = 16;
+  p.changeText(1);
+  p.changeText(0);
+  p.changeText(-100);
+  assert.equal(p.s.size, 12);
+  p.toggleTransparency();
+  assert.deepEqual(changed, ["size", "size", "size", "glass"]);
+});
+
+test("manual resize disables fitting while a move leaves it enabled", () => {
+  const p = new plugin.exports.default();
+  const listeners = new Map();
+  const bw = {
+    on(name, callback) {
+      listeners.set(name, callback);
+    },
+    removeListener() {},
+    isDestroyed: () => false,
+    setMinimumSize() {},
+  };
+  const body = {
+    addEventListener() {},
+    removeEventListener() {},
+    append() {},
+  };
+  const document = {
+    body,
+    querySelector: () => null,
+    createElement: () => ({
+      setAttribute() {},
+      addEventListener() {},
+      removeEventListener() {},
+      remove() {},
+      dataset: {},
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+    defaultView: {
+      requestAnimationFrame() {
+        return 0;
+      },
+      cancelAnimationFrame() {},
+    },
+  };
+  const w = {
+    addEventListener() {},
+    removeEventListener() {},
+    document,
+  };
+  const previous = {
+    window: globalThis.window,
+    ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
+  };
+  globalThis.window = {
+    clearTimeout() {},
+    setTimeout() {
+      return 0;
+    },
+  };
+  globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  try {
+    p.win = w;
+    p.bw = bw;
+    p.save = () => {};
+    p.toolbar = () => {};
+    p.s.dynamic = true;
+    p.attach();
+    listeners.get("move")();
+    assert.equal(p.s.dynamic, true);
+    listeners.get("will-resize")();
+    assert.equal(p.s.dynamic, false);
+  } finally {
+    p.cleanup.splice(0).forEach((cleanup) => cleanup());
+    globalThis.window = previous.window;
+    globalThis.ResizeObserver = previous.ResizeObserver;
+    globalThis.MutationObserver = previous.MutationObserver;
+  }
+});

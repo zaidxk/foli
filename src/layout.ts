@@ -34,7 +34,10 @@ export function fit(
   const width = autoWidth
     ? clamp(Math.ceil(line), 340, Math.max(340, Math.floor(area.width * 0.6)))
     : anchor.width;
-  const bottom = anchor.y + anchor.height / 2 > area.y + area.height / 2;
+  // A tall note can cross the midpoint without the user moving it.
+  // Anchor upward only when the compact window itself is in the lower half.
+  const bottom =
+    anchor.y + Math.min(anchor.height, 220) / 2 > area.y + area.height / 2;
   return place(area, {
     ...anchor,
     width,

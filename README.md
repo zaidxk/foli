@@ -8,7 +8,11 @@ A floating Markdown scratchpad for Obsidian Desktop. Foli opens a real vault not
 2. With Obsidian closed, place the extracted **foli** directory in your vault under **.obsidian/plugins/**. Keep main.js, styles.css and manifest.json together.
 3. Enable Foli in Community plugins. Run **Foli: Toggle scratchpad** from the command palette. Foli opens or creates **Scratchpad.md** at the vault root. If another plugin uses that path, both will edit the same note. Change the path under Foli settings to keep them separate.
 
-Drag the strip between the feather and pin. The feather searches vault notes, plus creates a timestamped note, the arrows switch automatic height, minus collapses and × hides. Escape hides when no dialog is open. Use the toggle command to recover from click-through. Zen hides the controls until you toggle it off from the command palette.
+Hover to reveal the toolbar. The feather browses vault notes, the centered filename renames the file, and the plus creates a timestamped note. Drag the gaps beside the title to move the window. Manual resizing pauses automatic sizing. Click the scan icon to fit the content and resume automatic sizing.
+
+Open the ellipsis menu or press Cmd+Shift+K (Ctrl+Shift+K on Windows/Linux) inside Foli to search Actions. Use the arrow keys and Return to choose. Escape clears the search, closes the menu, then hides the window on separate presses. Pin Note puts a file at the top of the browser. Foli stays above other apps by default. To hide it when you switch apps, open Foli settings → Advanced, turn off Always on top, and enable Hide on blur. Click the bottom-right count to switch between words and characters. Selecting text shows the selection count alongside the total.
+
+Zen hides the controls even on hover. Press Cmd+Shift+. (Ctrl+Shift+. on Windows/Linux) to enter or exit Zen. Use Toggle scratchpad to recover from click-through. Moving a note to trash requires confirmation and uses the vault’s deletion preference.
 
 ## Workflows
 

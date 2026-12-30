@@ -1,3 +1,7 @@
+import { actions } from "./actions";
+import { showActions } from "./panel";
+import { mountCounter } from "./counter";
+import { Navigation } from "./navigation";
 import {
   Plugin,
   Notice,
@@ -23,12 +27,17 @@ class Finder extends FuzzySuggestModal<TFile> {
     this.setPlaceholder("Find a note…");
   }
   getItems() {
+    const pins = new Set(this.p.s.pinned);
     return this.app.vault
       .getMarkdownFiles()
-      .sort((a, b) => b.stat.mtime - a.stat.mtime);
+      .sort(
+        (a, b) =>
+          Number(pins.has(b.path)) - Number(pins.has(a.path)) ||
+          b.stat.mtime - a.stat.mtime,
+      );
   }
   getItemText(f: TFile) {
-    return f.path;
+    return (this.p.s.pinned.includes(f.path) ? "★ " : "") + f.path;
   }
   onChooseItem(f: TFile) {
     this.p.run(() => this.p.show(f));
@@ -36,10 +45,46 @@ class Finder extends FuzzySuggestModal<TFile> {
 }
 
 export default class Foli extends Plugin {
+  navigation = new Navigation();
+  private dismissActions?: () => void;
+  browse() {
+    new Finder(this).open();
+  }
+  openActions() {
+    if (!this.win || this.hidden || this.mini) return;
+    this.dismissActions?.();
+    this.dismissActions = showActions(this, actions(this));
+  }
+  private trackPath(old: string, next?: string) {
+    if (next) this.navigation.rename(old, next);
+    else this.navigation.remove(old);
+    const s = this.s;
+    for (const key of ["recent", "pinned"] as const) {
+      if (s[key].includes(old)) {
+        s[key] = next
+          ? s[key].map((x) => (x === old ? next : x))
+          : s[key].filter((x) => x !== old);
+        this.save();
+      }
+    }
+    if (!next || this.promoting === old) return;
+    let fixed: string;
+    try {
+      fixed = pathFor(s.note);
+    } catch {
+      return;
+    }
+    if (fixed === old) {
+      s.note = next;
+      this.save();
+    }
+  }
+  private promoting?: string;
   s = structuredClone(defaults);
   remote = bridge();
   helper: any;
   bw: any;
+  private glassActive = false;
   private appliedSpaces?: boolean;
   win?: Window;
   leaf?: WorkspaceLeaf;
@@ -103,9 +148,30 @@ export default class Foli extends Plugin {
           void this.run(fn);
         },
       });
+    this.registerEvent(
+      this.app.vault.on("rename", (file, old) => {
+        if (!(file instanceof TFile)) return;
+        this.trackPath(old, file.path);
+        if (this.current() === file && this.bar?.isConnected) this.toolbar();
+      }),
+    );
+    this.registerEvent(
+      this.app.vault.on("delete", (file) => {
+        if (file instanceof TFile) this.trackPath(file.path);
+      }),
+    );
+    this.addCommand({
+      id: "actions",
+      name: "Open actions",
+      checkCallback: (checking) => {
+        if (!this.win || this.hidden || this.mini) return false;
+        if (!checking) this.openActions();
+        return true;
+      },
+    });
     command("toggle", "Toggle scratchpad", () => this.toggle());
     command("new", "New scratchpad", () => this.show("New"));
-    command("find", "Search and switch notes", () => new Finder(this).open());
+    command("find", "Search and switch notes", () => this.browse());
     command("next", "Next recent scratchpad", () => this.next());
     command("daily", "Append to daily note", () => this.prompt("daily"));
     command("task", "Add task", () => this.prompt("task"));
@@ -127,6 +193,7 @@ export default class Foli extends Plugin {
     this.addSettingTab(new Preferences(this));
     this.registerEvent(
       this.app.workspace.on("file-open", (f) => {
+        this.syncTitle();
         if (
           f &&
           this.app.workspace.activeLeaf?.getRoot() ===
@@ -204,6 +271,38 @@ export default class Foli extends Plugin {
     this.s[key] = !this.s[key];
     this.changed(key);
   }
+  fit() {
+    this.s.dynamic = true;
+    this.save();
+    this.toolbar();
+    this.resize();
+  }
+  centerWindow() {
+    if (!this.bw || this.bw.isDestroyed()) return;
+    const display = this.area(),
+      area = display.workArea,
+      b = this.bw.getBounds(),
+      centered = {
+        ...b,
+        x: Math.round(area.x + (area.width - b.width) / 2),
+        y: Math.round(area.y + (area.height - b.height) / 2),
+      };
+    this.anchor = { ...centered };
+    this.s.positions[display.id] = { ...centered };
+    this.save();
+    this.move(centered);
+  }
+  changeText(delta: number) {
+    this.s.size =
+      delta === 0
+        ? defaults.size
+        : Math.max(12, Math.min(30, this.s.size + delta));
+    this.changed("size");
+  }
+  toggleTransparency() {
+    this.s.glass = !this.s.glass;
+    this.changed("glass");
+  }
   changed(key: keyof typeof defaults) {
     this.save();
     if (["port", "shortcut", "peek", "selection"].includes(key))
@@ -246,7 +345,7 @@ export default class Foli extends Plugin {
       this.right?.detach();
       this.left = this.right = undefined;
     }
-    if (["pin", "dynamic", "panels"].includes(key)) this.toolbar();
+    if (["dynamic", "panels"].includes(key)) this.toolbar();
     if (
       [
         "pin",
@@ -380,9 +479,12 @@ export default class Foli extends Plugin {
           if (folder && !this.app.vault.getFolderByPath(folder))
             await this.app.vault.createFolder(folder);
           const old = file!.path;
-          await this.app.fileManager.renameFile(file!, dest);
-          this.s.recent = this.s.recent.map((x) => (x === old ? dest : x));
-          this.save();
+          this.promoting = old;
+          try {
+            await this.app.fileManager.renameFile(file!, dest);
+          } finally {
+            this.promoting = undefined;
+          }
           await this.show(
             this.s.mode === "Fixed" && pathFor(this.s.note) === old
               ? "Fixed"
@@ -496,7 +598,11 @@ export default class Foli extends Plugin {
       this.collapse();
     }
     this.setGhost(false);
-    if (fresh || this.hidden) this.move(this.anchor!);
+    if (fresh || this.hidden) {
+      this.s.dynamic = true;
+      this.save();
+      this.move(this.anchor!);
+    }
     this.hiddenOnBlur = false;
     this.hidden = false;
     if (
@@ -510,10 +616,13 @@ export default class Foli extends Plugin {
       await this.capture(target ?? s.mode);
       if (!target) this.capturePending = false;
     }
+    const current = this.current();
+    if (current) this.navigation.visit(current.path);
     if (fresh && s.panels) {
       if (s.leftOpen) await this.panel("left");
       if (s.rightOpen) await this.panel("right");
     }
+    this.dismissActions?.();
     this.style();
     this.toolbar();
     this.bw.show();
@@ -530,6 +639,7 @@ export default class Foli extends Plugin {
     this.resize();
   }
   hide() {
+    this.dismissActions?.();
     if (!this.bw || this.hidden) return;
     this.setGhost(false);
     this.hidden = true;
@@ -559,6 +669,14 @@ export default class Foli extends Plugin {
     s[side === "left" ? "leftOpen" : "rightOpen"] = !!this[side];
     this.save();
     this.style();
+  }
+  private syncTitle() {
+    const title = this.bar?.querySelector<HTMLElement>(".foli-title");
+    if (!title) return;
+    const file = this.current();
+    const label = file?.basename ?? "Foli";
+    if (title.textContent !== label) title.textContent = label;
+    title.title = file ? "Rename note" : "No note open";
   }
   toolbar() {
     this.bar?.remove();
@@ -610,27 +728,82 @@ export default class Foli extends Plugin {
       bar.createSpan({ text: "Foli" }).onclick = () => this.collapse();
       return;
     }
-    if (this.s.panels)
-      button("panel-left", "Left panel", () => this.panel("left"), !!this.left);
-    button("feather", "Switch notes", () => new Finder(this).open());
+
+    button("feather", "Browse notes", () => this.browse());
+    const gap = () => {
+      const drag = bar.createDiv({ cls: "foli-drag" });
+      drag.ondblclick = () => this.collapse();
+    };
+    gap();
+
+    const title = bar.createSpan({ cls: "foli-title" });
+    this.syncTitle();
+    title.onclick = () => {
+      const file = this.current();
+      if (!file) return;
+      const input = bar.createEl("input", {
+        cls: "foli-title-input",
+        attr: {
+          type: "text",
+          value: file.basename,
+          "aria-label": "Rename note",
+        },
+      });
+      title.replaceWith(input);
+      let finished = false;
+      const cancel = () => {
+        if (finished) return;
+        finished = true;
+        this.toolbar();
+      };
+      const commit = () => {
+        if (finished) return;
+        finished = true;
+        const base = input.value.trim();
+        this.run(async () => {
+          try {
+            if (file !== this.current()) throw Error("The open note changed.");
+            if (!base || base.startsWith(".") || /[\\/:\x00]/.test(base))
+              throw Error("Choose a valid note name.");
+            const extension = "." + file.extension;
+            const filename = base
+              .toLowerCase()
+              .endsWith(extension.toLowerCase())
+              ? base
+              : base + extension;
+            const destination =
+              file.path.slice(0, file.path.lastIndexOf("/") + 1) + filename;
+            if (destination === file.path) return;
+            if (this.app.vault.getAbstractFileByPath(destination))
+              throw Error("A note with that name already exists.");
+            await this.app.fileManager.renameFile(file, destination);
+          } finally {
+            if (this.win && !this.win.closed && bar.isConnected) this.toolbar();
+          }
+        });
+      };
+      input.onpointerdown = (event) => event.stopPropagation();
+      input.onclick = (event) => event.stopPropagation();
+      input.onkeydown = (event) => {
+        event.stopPropagation();
+        if (event.key === "Enter" && !event.isComposing) {
+          event.preventDefault();
+          commit();
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        }
+      };
+      input.onblur = () => {
+        if (!finished) commit();
+      };
+      input.select();
+    };
+
+    gap();
+    button("scan", "Fit to content", () => this.fit(), this.s.dynamic);
     button("plus", "New note", () => this.show("New"));
-    bar.createDiv({ cls: "foli-drag" }).ondblclick = () => this.collapse();
-    button("pin", "Always on top", () => this.flip("pin"), this.s.pin);
-    button(
-      "move-vertical",
-      "Fit height",
-      () => this.flip("dynamic"),
-      this.s.dynamic,
-    );
-    button("minus", "Collapse", () => this.collapse());
-    if (this.s.panels)
-      button(
-        "panel-right",
-        "Right panel",
-        () => this.panel("right"),
-        !!this.right,
-      );
-    button("x", "Hide", () => this.hide());
+    button("ellipsis", "More actions", () => this.openActions());
   }
   setGhost(on: boolean) {
     if (!this.bw) return;
@@ -655,6 +828,11 @@ export default class Foli extends Plugin {
     }
     this.toolbar();
   }
+  private applyPin() {
+    if (this.s.pin && process.platform === "darwin")
+      this.bw.setAlwaysOnTop(true, "status");
+    else this.bw.setAlwaysOnTop(this.s.pin);
+  }
   style(key?: keyof typeof defaults) {
     if (!this.bw || this.bw.isDestroyed() || !this.win) return;
     const body = this.win.document.body,
@@ -669,6 +847,7 @@ export default class Foli extends Plugin {
       process.platform === "darwin" &&
       !!this.current() &&
       body.querySelectorAll(".workspace-leaf").length === 1;
+    this.glassActive = glass;
     body.toggleClass("foli-glass", glass);
     for (const [k, v] of Object.entries({
       tint: s.tint + "%",
@@ -686,7 +865,7 @@ export default class Foli extends Plugin {
       });
       this.appliedSpaces = s.spaces;
     }
-    if (!key || key === "pin" || key === "spaces") bw.setAlwaysOnTop(s.pin);
+    if (!key || key === "pin" || key === "spaces") this.applyPin();
     if (process.platform === "darwin") {
       if (!key || key === "hideTabs")
         bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini);
@@ -831,18 +1010,35 @@ export default class Foli extends Plugin {
     };
     let debounce = 0,
       dock = 0;
-    const changed = () => {
-      if (this.settled) return;
+    const changed = (resized = false) => {
+      if (this.settled && !resized) return;
+      if (
+        resized &&
+        this.s.dynamic &&
+        !this.mini &&
+        !this.tucked &&
+        !this.hidden
+      ) {
+        this.s.dynamic = false;
+        this.save();
+        this.toolbar();
+      }
       window.clearTimeout(debounce);
       debounce = window.setTimeout(() => this.remember(), 160);
     };
-    on("move", changed);
-    on("resize", changed);
+    on("move", () => changed());
+    // macOS and Windows expose user resizing separately from layout/animation.
+    on("will-resize", () => changed(true));
+    on("resize", () => changed(process.platform === "linux" && !this.settled));
     // Obsidian can rebuild popout body classes when focus changes.
     on("focus", () => this.style("tint"));
+    on("show", () => this.applyPin());
     on("blur", () => {
+      if (this.s.pin) {
+        this.applyPin();
+        return;
+      }
       if (
-        !this.s.pin &&
         this.s.hide &&
         !this.editingPreferences &&
         !this.ghost &&
@@ -854,12 +1050,34 @@ export default class Foli extends Plugin {
         this.hide();
       }
     });
+    this.cleanup.push(mountCounter(this));
+    const shortcut = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        e.altKey ||
+        !(process.platform === "darwin" ? e.metaKey : e.ctrlKey) ||
+        this.mini ||
+        w.document.querySelector(".modal-container,.prompt")
+      )
+        return;
+      const zen = e.shiftKey && e.code === "Period";
+      if (!zen && (!e.shiftKey || e.key.toLowerCase() !== "k")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (zen) {
+        this.dismissActions?.();
+        this.flip("zen");
+      } else this.openActions();
+    };
+    w.addEventListener("keydown", shortcut, true);
+    this.cleanup.push(() => w.removeEventListener("keydown", shortcut, true));
     const key = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
         !e.defaultPrevented &&
+        !(e.target as HTMLElement)?.closest?.("input,textarea,[role=search]") &&
         !w.document.querySelector(
-          ".modal-container,.suggestion-container,.menu,.popover,.prompt",
+          ".modal-container,.suggestion-container,.menu,.popover,.prompt,.document-search-container:not(.is-hidden),.foli-bar input",
         )
       ) {
         e.preventDefault();
@@ -925,7 +1143,20 @@ export default class Foli extends Plugin {
     w.document.body.addEventListener("mouseenter", enter);
     const sizeObserver = new ResizeObserver(() => this.resize());
     let watched: Element | null = null;
+    // Obsidian replaces body.className on theme and focus transitions.
+    // Restore only our classes, without reapplying native window effects.
+    const body = w.document.body;
+    const classes = new MutationObserver(() => {
+      const list = body.classList;
+      list.toggle("foli", true);
+      list.toggle("foli-clean", this.s.hideTabs);
+      list.toggle("foli-zen", this.s.zen);
+      list.toggle("foli-mini", this.mini);
+      list.toggle("foli-glass", this.glassActive);
+    });
+    classes.observe(body, { attributes: true, attributeFilter: ["class"] });
     const observer = new MutationObserver(() => {
+      this.syncTitle();
       const content =
         this.leaf?.view.containerEl.querySelector(
           ".cm-content, .markdown-preview-sizer",
@@ -955,6 +1186,7 @@ export default class Foli extends Plugin {
     const close = () => this.release();
     w.addEventListener("unload", close);
     this.cleanup.push(() => {
+      classes.disconnect();
       observer.disconnect();
       sizeObserver.disconnect();
       window.clearTimeout(debounce);
@@ -968,6 +1200,8 @@ export default class Foli extends Plugin {
     });
   }
   release() {
+    this.dismissActions?.();
+    this.dismissActions = undefined;
     window.cancelAnimationFrame(this.frame);
     window.clearTimeout(this.timer);
     window.clearTimeout(this.settled);

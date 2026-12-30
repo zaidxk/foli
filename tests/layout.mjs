@@ -20,3 +20,8 @@ test("vault paths only", () => {
   for (const v of ["../note", "/x", "x/../y", ".obsidian/x", "C:/note", ""])
     assert.throws(() => pathFor(v));
 });
+
+test("shrinking a tall upper window keeps its top edge", () => {
+  const tall = { ...b, y: 133, height: 759 };
+  assert.equal(fit(a, tall, 80, 100, false).y, tall.y);
+});
