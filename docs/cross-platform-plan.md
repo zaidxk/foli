@@ -150,3 +150,7 @@ Both full Obsidian smoke runs passed after the stale-event fix, with and without
 [Mac tests M01 and M09](mac-testing.md) found extra native popouts after restart on the 0.1.0 candidate. The managed scratchpad reopened successfully, but restored windows from a previous session remained. Investigate Obsidian workspace serialization and ownership of restored leaves before release. Retest normal quit, force quit, hidden windows and preservation of unrelated popouts. Include [Windows W14](windows-testing.md) in the regression pass.
 
 The scan button, command and height setting now preserve current bounds when fitting stops. Automated tests cover toggling during a resize. Live device verification remains pending.
+
+### Shared background opacity
+
+The slider applies the selected tint percentage directly on clear and frosted backgrounds. The Mac helper also sets the visual effect view alpha. Electron vibrancy clears at zero and returns above zero. Windows retains its Acrylic-only control. Automated tests cover slider values, toggling and zero-opacity recovery. Visual checks remain pending under M02 and W03.

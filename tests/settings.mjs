@@ -145,8 +145,8 @@ test("live appearance and window preferences reach the popout", () => {
     getNativeWindowHandle() {},
   };
   p.helper = {
-    surface(_, glass, frost) {
-      surface = [glass, frost];
+    surface(_, glass, frost, opacity) {
+      surface = [glass, frost, opacity];
       return true;
     },
   };
@@ -179,10 +179,7 @@ test("live appearance and window preferences reach the popout", () => {
   assert(!classes.has("foli-clean"));
   assert.equal(body.dataset.foli, "Paper");
   assert.deepEqual(Object.fromEntries(values), {
-    "--foli-tint":
-      process.platform === "darwin"
-        ? (380 * 47) / (100 + 2.8 * 47) + "%"
-        : "47%",
+    "--foli-tint": "47%",
     "--foli-size": "19px",
     "--foli-font": "Georgia",
     "--foli-radius": "10px",
@@ -190,26 +187,24 @@ test("live appearance and window preferences reach the popout", () => {
   });
   if (process.platform === "darwin") {
     assert.equal(buttons, true);
-    assert.deepEqual(surface, [true, true]);
+    assert.deepEqual(surface, [true, true, 0.47]);
     assert(classes.has("foli-frost"));
-    for (const [input, expected] of [
-      [0, 0],
-      [100, 100],
-      [30, 62],
-    ]) {
+    for (const input of [0, 100, 30]) {
       p.s.tint = input;
       p.style("tint");
-      assert.equal(Math.round(parseFloat(values.get("--foli-tint"))), expected);
+      assert.deepEqual(surface, [true, input > 0, input / 100]);
+      assert.equal(values.get("--foli-tint"), input + "%");
       assert.equal(p.s.tint, input);
     }
     p.s.frost = false;
     p.style("frost");
     assert.equal(values.get("--foli-tint"), "30%");
     assert(!classes.has("foli-frost"));
+    assert.deepEqual(surface, [true, false, 0.3]);
     p.s.frost = true;
     p.s.glass = false;
     p.changed("glass");
-    assert.deepEqual(surface, [false, true]);
+    assert.deepEqual(surface, [false, true, 0.3]);
   }
 });
 
@@ -490,6 +485,12 @@ test(
     p.current = () => true;
     p.s.frost = true;
     p.style("frost");
+    p.s.tint = 0;
+    p.style("tint");
+    assert.equal(calls.at(-1), null);
+    p.s.tint = 30;
+    calls.length = 0;
+    p.style("tint");
     panes = 2;
     p.style("glass");
     assert.deepEqual(calls, ["#00000000", "popover", "#123456", null]);

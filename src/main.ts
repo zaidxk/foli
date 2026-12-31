@@ -954,8 +954,20 @@ export default class Foli extends Plugin {
     }
     if (
       this.surface === "mac" &&
-      (!key || key === "glass" || key === "frost" || key === "preset") &&
-      !applyMacSurface(bw, this.helper, glass, s.frost, background)
+      (!key ||
+        key === "glass" ||
+        key === "frost" ||
+        key === "preset" ||
+        glass !== this.glassActive ||
+        (key === "tint" && state.frost)) &&
+      !applyMacSurface(
+        bw,
+        this.helper,
+        glass,
+        s.frost,
+        background,
+        s.tint / 100,
+      )
     ) {
       this.surface = "solid";
       glass = false;
@@ -966,11 +978,8 @@ export default class Foli extends Plugin {
     const frost = glass && state.frost;
     this.frostActive = frost;
     body.toggleClass("foli-frost", frost);
-    // Weight the note color over the native material (30% becomes 62%).
-    // Keep both slider endpoints and leave the saved opacity untouched.
-    const tint = frost ? (380 * s.tint) / (100 + 2.8 * s.tint) : s.tint;
     for (const [k, v] of Object.entries({
-      tint: tint + "%",
+      tint: s.tint + "%",
       size: s.size + "px",
       pad: s.padding + "px",
       radius: s.radius + "px",

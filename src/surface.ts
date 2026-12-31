@@ -75,21 +75,36 @@ export function applyMacSurface(
     setVibrancy(value: string | null): void;
   },
   helper:
-    | { surface?(handle: Buffer, glass: boolean, frost: boolean): boolean }
+    | {
+        surface?(
+          handle: Buffer,
+          glass: boolean,
+          frost: boolean,
+          opacity: number,
+        ): boolean;
+      }
     | undefined,
   glass: boolean,
   frost: boolean,
   background: () => string,
+  opacity = 1,
 ) {
   try {
     win.setBackgroundColor(glass ? "#00000000" : background());
     try {
-      if (helper?.surface?.(win.getNativeWindowHandle(), glass, frost))
+      if (
+        helper?.surface?.(
+          win.getNativeWindowHandle(),
+          glass,
+          frost && opacity > 0,
+          opacity,
+        )
+      )
         return true;
     } catch {
       // A missing or incompatible optional helper should not disable vibrancy.
     }
-    win.setVibrancy(glass && frost ? "popover" : null);
+    win.setVibrancy(glass && frost && opacity > 0 ? "popover" : null);
     return true;
   } catch {
     try {

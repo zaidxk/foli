@@ -462,7 +462,17 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
         }
         const frost = row("Frosted glass").querySelector(".checkbox-container");
         frost.click();
-        if (!p.s.frost) throw Error("Frost failed");
+        if (!p.s.frost || p.s.tint !== 30) throw Error("Frost failed");
+        for (const value of [0, 68, 30]) {
+          opacity.value = String(value);
+          opacity.dispatchEvent(new Event("input", { bubbles: true }));
+          if (
+            !p.s.frost ||
+            p.s.tint !== value ||
+            (value && !background().includes(String(value / 100)))
+          )
+            throw Error("Frosted opacity failed: " + background());
+        }
         frost.click();
       } else if (
         row("Translucent background") ||

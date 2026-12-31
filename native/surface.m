@@ -3,10 +3,12 @@
 
 // Run only in Electron's main process. Never dereference a renderer-supplied address.
 static napi_value surface(napi_env env,napi_callback_info info){
- size_t n=3; napi_value args[3],result; napi_get_cb_info(env,info,&n,args,NULL,NULL);
+ size_t n=4; napi_value args[4],result; napi_get_cb_info(env,info,&n,args,NULL,NULL);
  bool ok=false,glass=false,frost=false;
+ double opacity=1;
  void *bytes=NULL; size_t len=0;
- if([NSThread isMainThread] && n==3 &&
+ if([NSThread isMainThread] && n>=3 &&
+    (n==3 || (napi_get_value_double(env,args[3],&opacity)==napi_ok && opacity>=0 && opacity<=1)) &&
     napi_get_buffer_info(env,args[0],&bytes,&len)==napi_ok && len==sizeof(void*) &&
     napi_get_value_bool(env,args[1],&glass)==napi_ok && napi_get_value_bool(env,args[2],&frost)==napi_ok){
   void *handle; memcpy(&handle,bytes,len);
@@ -25,6 +27,7 @@ static napi_value surface(napi_env env,napi_callback_info info){
     [v addSubview:effect positioned:NSWindowBelow relativeTo:nil];
    }
    if(!glass || !frost)[effect removeFromSuperview];
+   else effect.alphaValue=opacity;
    w.opaque=!glass;
    if(glass)w.backgroundColor=NSColor.clearColor;
    ok=true; break;
