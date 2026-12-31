@@ -154,3 +154,5 @@ The scan button, command and height setting now preserve current bounds when fit
 ### Shared background opacity
 
 The slider applies the selected tint percentage directly on clear and frosted backgrounds. The Mac helper also sets the visual effect view alpha. Electron vibrancy clears at zero and returns above zero. Windows retains its Acrylic-only control. Automated tests cover slider values, toggling and zero-opacity recovery. Visual checks remain pending under M02 and W03.
+
+- Windows frame (A02) - Fill the native clip and disable the scratchpad accent when available. Restore the previous accent on release. Automated build passed, 39 tests passed and one Mac test skipped. Visual retest pending.

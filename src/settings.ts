@@ -189,7 +189,8 @@ export class Preferences extends PluginSettingTab {
       field("font", "Font family", "Leave blank for the vault default.");
       field("size", "Text size", "", undefined, [12, 30]);
       field("padding", "Editor inset", "", undefined, [4, 60]);
-      field("radius", "Corner radius", "", undefined, [0, 32]);
+      if (process.platform !== "win32")
+        field("radius", "Corner radius", "", undefined, [0, 32]);
       field(
         "zen",
         "Zen mode",

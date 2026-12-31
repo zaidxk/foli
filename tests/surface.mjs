@@ -1,4 +1,18 @@
 import test from "node:test";
+import { suppressWindowsAccent } from "../src/surface.ts";
+
+test("Windows accent suppression is reversible and optional", () => {
+  const calls = [];
+  const restore = suppressWindowsAccent({
+    getAccentColor: () => "#123456",
+    setAccentColor: (color) => calls.push(color),
+  });
+  assert.deepEqual(calls, [false]);
+  restore();
+  assert.deepEqual(calls, [false, "#123456"]);
+  suppressWindowsAccent({})();
+  suppressWindowsAccent({ setAccentColor() { throw Error("closed"); } })();
+});
 import assert from "node:assert/strict";
 import { surfaceFor, surfaceState, applyAcrylic } from "../src/surface.ts";
 

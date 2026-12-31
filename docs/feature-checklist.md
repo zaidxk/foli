@@ -58,7 +58,7 @@ Use a temporary vault with two Markdown files named Alpha and Beta, a small imag
 ## Appearance
 
 - [ ] A01 **Style.** Switch Paper, Midnight, Minimal, Native and Glass where available. Try a light and dark vault theme. Check text contrast, menus and the unchanged main window.
-- [ ] A02 **Typography and spacing.** Set Font family and clear it to restore the vault default. Test Text size (12–30), Increase, Decrease and Reset Text Size (16), Editor inset (4–60) and Corner radius (0–32). Check reflow and persistence.
+- [ ] A02 **Typography and spacing.** Set Font family and clear it to restore the vault default. Test Text size (12–30), Increase, Decrease and Reset Text Size (16), Editor inset (4–60) and Corner radius (0–32) outside Windows. On Windows the OS controls rounding. In Foli settings choose Paper, then Midnight. Focus and blur the scratchpad with frost off and on where available. Expect continuous fill to the native corners and no accent outline on supported hosts. Check reflow and persistence.
 - [ ] A03 **Translucent background / Toggle Transparency** on Mac. Vary Background opacity from 0 to 30 to 100%. The text stays crisp. With transparency off, changing opacity turns it on again.
 - [ ] A04 **Frosted glass.** Compare a moving patterned background with frost on and off, focused and inactive. Verify actual native blur, split-pane reset and single-pane recovery. On Mac, toggle frost in Appearance at 30% and verify Background opacity retains its value. Slide to zero to clear both tint and blur, then back to 30% to restore frost. The helper also fades native blur. Windows Acrylic is experimental. Unsupported effects should be absent, with no simulated blur.
 - [ ] A05 **Zen mode.** Enter and exit via Actions, Toggle zen mode or Cmd+Shift+Period (Ctrl elsewhere). Hover must not restore hidden controls while Zen is active.
@@ -86,3 +86,5 @@ Use a temporary vault with two Markdown files named Alpha and Beta, a small imag
 0.1.0 · WN03 · The scan button now pauses fitting at the current size and resumes it on the next click.
 
 0.1.0 · A03, A04 · Shared linear background opacity across frost modes and added native material opacity in the Mac helper.
+
+0.1.0 A02 - Windows uses native corners and suppresses the active accent when supported.

@@ -59,3 +59,5 @@ The runner searches the per-user and Program Files installations. For a custom i
 | Pending | No Windows session yet | — | — | W01–W15 untested | Start with W01–W08 |
 
 For each failure, record the ID, steps, expected and observed behavior, repeat count, and a screenshot or log limited to the test vault. Retest fixes on the original configuration before marking them passed.
+
+- A02 - In Foli settings choose Paper, then Midnight. Focus and blur the scratchpad with frost off and on where available. Expect continuous fill to the native corners and no accent outline on supported hosts. Confirm Corner radius is hidden and keyboard focus remains visible on controls.

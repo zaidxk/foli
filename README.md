@@ -37,3 +37,5 @@ If Electron window controls are unavailable, Foli opens an ordinary editable Obs
 See the [implementation log](docs/cross-platform-plan.md) and the [Windows test record](docs/windows-testing.md) for coverage and open device checks.
 
 The [feature inventory and regression checklist](docs/feature-checklist.md) covers all current workflows. Use the [Mac manual sign-off](docs/mac-testing.md) for checks that require a real desktop session.
+
+- Windows controls scratchpad corners. Foli hides the radius slider there and disables the accent outline when Electron supports it. Saved radius preferences remain available on other platforms.

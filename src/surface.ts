@@ -2,6 +2,26 @@ import { release } from "node:os";
 
 export type Surface = "mac" | "acrylic" | "solid";
 
+export function suppressWindowsAccent(win: {
+  getAccentColor?(): string | boolean;
+  setAccentColor?(color: string | boolean | null): void;
+}) {
+  try {
+    const previous = win.getAccentColor?.();
+    win.setAccentColor?.(false);
+    return () => {
+      try {
+        win.setAccentColor?.(previous ?? null);
+      } catch {
+        // The popout may already be destroyed.
+      }
+    };
+  } catch {
+    // Some Obsidian hosts expose only part of the Electron window API.
+    return () => {};
+  }
+}
+
 export function surfaceFor(
   platform = process.platform,
   version = release(),

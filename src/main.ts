@@ -1,6 +1,7 @@
 import {
   applyAcrylic,
   applyMacSurface,
+  suppressWindowsAccent,
   surfaceFor,
   surfaceState,
   windowSurface,
@@ -929,6 +930,7 @@ export default class Foli extends Plugin {
       s = this.s,
       bw = this.bw;
     body.addClass("foli");
+    body.toggleClass("foli-windows", process.platform === "win32");
     body.toggleClass("foli-clean", s.hideTabs);
     body.toggleClass("foli-zen", s.zen);
     const state = surfaceState(this.surface, s);
@@ -1166,6 +1168,8 @@ export default class Foli extends Plugin {
     const w = this.win!,
       bw = this.bw;
     bw.setMinimumSize(260, 120);
+    if (process.platform === "win32")
+      this.cleanup.push(suppressWindowsAccent(bw));
     const on = (name: string, cb: () => void) => {
       // Remote events already queued by Electron can arrive after unload.
       const current = () => {
