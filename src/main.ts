@@ -1187,6 +1187,12 @@ export default class Foli extends Plugin {
         !this.tucked &&
         !this.hidden
       ) {
+        // Stop any content-fit animation before handing the bounds to the
+        // user's native resize gesture. Competing setBounds calls make rapid
+        // drags visibly stutter on macOS.
+        window.cancelAnimationFrame(this.frame);
+        this.frame = 0;
+        window.clearTimeout(this.timer);
         this.s.dynamic = false;
         this.save();
         this.toolbar();

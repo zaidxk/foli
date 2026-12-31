@@ -346,6 +346,7 @@ test("manual resize disables fitting while a move leaves it enabled", () => {
   };
   globalThis.window = {
     clearTimeout() {},
+    cancelAnimationFrame() {},
     setTimeout() {
       return 0;
     },
