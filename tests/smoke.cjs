@@ -224,6 +224,11 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     if (process.env.FOLI_LIFECYCLE_ONLY === "1") return await lifecycle();
     await page.evaluate(async () => {
       const p = window.app.plugins.plugins.foli;
+      if (!p.bw.isAlwaysOnTop()) throw Error("Scratchpad opened unpinned");
+      if (navigator.platform.includes("Mac")) {
+        if (!p.bw.isVisibleOnAllWorkspaces() || !p.remote.app.dock.isVisible())
+          throw Error("Missing Spaces support or hidden Obsidian Dock icon");
+      }
       const events = [];
       for (const event of ["focus", "blur", "show", "hide"])
         p.bw.on(event, () => events.push([event, p.bw.isFocused()]));
@@ -572,7 +577,9 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
       log("fit");
       p.flip("dynamic");
       await wait();
-      log("restore");
+      if (p.s.dynamic || p.s.manual !== results.fit[0].height)
+        throw Error("Pausing fit did not remember the current height");
+      log("paused");
       p.collapse();
       await wait();
       log("mini");
@@ -667,7 +674,7 @@ fs.writeFileSync(config + "/community-plugins.json", '["foli"]');
     assert(h("long") > 220);
     assert.equal(h("short"), 220, "short");
     assert.equal(h("manual"), 370);
-    assert.equal(h("restore"), 370);
+    assert.equal(h("paused"), h("fit"));
     assert.equal(h("fit"), 220, "fit");
     assert.equal(h("mini"), 42);
     assert(result.hidden[3] && !result.shown[3]);

@@ -6,6 +6,7 @@ import {
   surfaceState,
   windowSurface,
 } from "./surface";
+import { openScratchpad } from "./popout";
 import { actions } from "./actions";
 import { showActions } from "./panel";
 import { mountCounter } from "./counter";
@@ -385,6 +386,7 @@ export default class Foli extends Plugin {
         "size",
         "padding",
         "radius",
+        "shadow",
         "tint",
       ].includes(key)
     )
@@ -625,15 +627,17 @@ export default class Foli extends Plugin {
     if (fresh) {
       this.release();
       const b = location && this.anchor;
-      this.leaf = this.app.workspace.openPopoutLeaf(
-        b
-          ? {
-              x: b.x,
-              y: b.y,
-              size: { width: b.width, height: b.height },
-            }
-          : undefined,
-      );
+      const create = () =>
+        this.app.workspace.openPopoutLeaf(
+          b
+            ? {
+                x: b.x,
+                y: b.y,
+                size: { width: b.width, height: b.height },
+              }
+            : undefined,
+        );
+      this.leaf = location ? openScratchpad(window, create) : create();
       const win = (this.leaf.getContainer() as WorkspaceWindow).win;
       this.win = win;
       for (let i = 0; location && i < 60 && !this.dead && !win.closed; i++) {
@@ -730,7 +734,10 @@ export default class Foli extends Plugin {
     this.setGhost(false);
     this.hidden = true;
     this.bw.hide();
-    restore(this.previous);
+    // A macOS panel can take keyboard input while the browser stays active.
+    // Reopening a stale app here would switch away from its fullscreen Space.
+    if (this.previous && this.helper?.front?.()?.includes("obsidian"))
+      restore(this.previous);
     this.previous = "";
   }
   async panel(side: "left" | "right") {
@@ -998,6 +1005,8 @@ export default class Foli extends Plugin {
     }
     if (!key || key === "pin" || key === "spaces") this.applyPin();
     if (process.platform === "darwin") {
+      if (!key || key === "shadow")
+        windowOperation(() => bw.setHasShadow(s.shadow));
       if (!key || key === "hideTabs")
         windowOperation(() =>
           bw.setWindowButtonVisibility?.(!s.hideTabs && !this.mini),

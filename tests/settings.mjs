@@ -596,3 +596,43 @@ test("a rejected shortcut does not prevent the next registration", () => {
   assert.deepEqual(p.keys, ["Control+F8"]);
   assert.equal(p.s.shortcut, "invalid");
 });
+
+test("pinning raises fullscreen overlays without focusing or raising unpinned notes", () => {
+  for (const platform of ["darwin", "win32", "linux"]) {
+    const mod = {};
+    new Function("module", "require", "process", bundle.outputFiles[0].text)(
+      mod,
+      (id) => (id === "obsidian" ? obsidian : require(id)),
+      { platform },
+    );
+    const p = new mod.exports.default();
+    const calls = [];
+    p.bw = {
+      setAlwaysOnTop: (...args) => calls.push(args),
+      isVisible: () => true,
+      moveTop: () => calls.push("raise"),
+      focus: () => calls.push("focus"),
+    };
+    p.s.pin = true;
+    p.applyPin();
+    p.bw.isMinimized = () => true;
+    p.applyPin();
+    p.bw.isMinimized = () => false;
+    p.bw.isVisible = () => false;
+    p.applyPin();
+    p.s.pin = false;
+    p.applyPin();
+    const pinned = {
+      darwin: [true, "status"],
+      win32: [true, "screen-saver"],
+      linux: [true],
+    }[platform];
+    assert.deepEqual(calls, [
+      pinned,
+      ...(platform === "win32" ? ["raise"] : []),
+      pinned,
+      pinned,
+      [false],
+    ]);
+  }
+});

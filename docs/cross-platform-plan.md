@@ -156,3 +156,9 @@ The scan button, command and height setting now preserve current bounds when fit
 The slider applies the selected tint percentage directly on clear and frosted backgrounds. The Mac helper also sets the visual effect view alpha. Electron vibrancy clears at zero and returns above zero. Windows retains its Acrylic-only control. Automated tests cover slider values, toggling and zero-opacity recovery. Visual checks remain pending under M02 and W03.
 
 - Windows frame (A02) - Fill the native clip and disable the scratchpad accent when available. Restore the previous accent on release. Automated build passed, 39 tests passed and one Mac test skipped. Visual retest pending.
+
+### Fullscreen browser and video windows
+
+The macOS scratchpad requests Electron’s panel type during the synchronous Obsidian popout call. A normal popout stayed on the original desktop even with the native pin and Spaces flags set. Keep the per-window Spaces preference and leave the Dock visible. Recheck the popup features after Obsidian or Electron upgrades. Windows requests the screen-saver level and calls moveTop only while visible and pinned. The ordinary pin remains the fallback.
+
+Automated coverage checks the one-shot window creation change, cleanup after cancellation, platform-specific pin calls and hidden windows. The smoke test checks native pinning and Mac Spaces and Dock state. Device results are tracked separately under [M06](mac-testing.md) and [W05](windows-testing.md). The original Windows kit predates this change.

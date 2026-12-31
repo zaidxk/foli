@@ -12,6 +12,8 @@ Hover to reveal the toolbar. The feather browses vault notes, the centered filen
 
 Open the ellipsis menu or press Cmd+Shift+K (Ctrl+Shift+K on Windows/Linux) inside Foli to search Actions. Use the arrow keys and Return to choose. Escape clears the search, closes the menu, then hides the window on separate presses. Pin Note puts a file at the top of the browser. Foli stays above other apps by default. To hide it when you switch apps, open Foli settings → Advanced, turn off Always on top, and enable Hide on blur. Click the bottom-right count to switch between words and characters. Selecting text shows the selection count alongside the total.
 
+For fullscreen video, keep **Always on top** enabled. On macOS, also enable **Show on all Spaces**. Both are on by default. Set a global toggle shortcut to hide and reopen Foli during playback. The standard build supports fullscreen Spaces without the Mac helper. Windows fullscreen behavior still needs device testing.
+
 Zen hides the controls even on hover. Press Cmd+Shift+. (Ctrl+Shift+. on Windows/Linux) to enter or exit Zen. Use Toggle scratchpad to recover from click-through. Moving a note to trash requires confirmation and uses the vault’s deletion preference.
 
 ## Workflows

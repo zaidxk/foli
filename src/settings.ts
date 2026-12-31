@@ -24,6 +24,7 @@ export const defaults = {
   size: 16,
   padding: 22,
   radius: 14,
+  shadow: true,
   zen: false,
   cursor: false,
   snap: true,
@@ -189,6 +190,7 @@ export class Preferences extends PluginSettingTab {
       field("font", "Font family", "Leave blank for the vault default.");
       field("size", "Text size", "", undefined, [12, 30]);
       field("padding", "Editor inset", "", undefined, [4, 60]);
+      if (process.platform === "darwin") field("shadow", "Window shadow");
       if (process.platform !== "win32")
         field("radius", "Corner radius", "", undefined, [0, 32]);
       field(

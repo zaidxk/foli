@@ -70,11 +70,27 @@ export function pointerDisplay(remote: any) {
 }
 
 export function pinWindow(
-  win: { setAlwaysOnTop(on: boolean, level?: string): void },
+  win: {
+    setAlwaysOnTop(on: boolean, level?: string): void;
+    isVisible?(): boolean;
+    isMinimized?(): boolean;
+    moveTop?(): void;
+  },
   pin: boolean,
 ) {
-  if (pin && process.platform === "darwin") win.setAlwaysOnTop(true, "status");
-  else win.setAlwaysOnTop(pin);
+  if (pin && (process.platform === "darwin" || process.platform === "win32")) {
+    const level = process.platform === "darwin" ? "status" : "screen-saver";
+    if (!windowOperation(() => win.setAlwaysOnTop(true, level)))
+      win.setAlwaysOnTop(true);
+    // Windows shares one topmost group. Raise within it without taking focus.
+    // Electron's moveTop also shows hidden windows on Windows.
+    if (process.platform === "win32")
+      windowOperation(() => {
+        if (win.isVisible?.() && !win.isMinimized?.()) win.moveTop?.();
+      });
+    return;
+  }
+  win.setAlwaysOnTop(pin);
 }
 
 export function registerShortcut(remote: any, key: string, run: () => void) {

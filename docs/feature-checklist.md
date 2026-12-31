@@ -42,7 +42,7 @@ Use a temporary vault with two Markdown files named Alpha and Beta, a small imag
 
 ## Window behavior
 
-- [ ] WN01 **Always on top** defaults on. Toggle always on top, switch apps and verify the level. With pinning off, Hide on blur hides Foli when focus leaves. Pinning overrides that option.
+- [ ] WN01 **Always on top** defaults on. Toggle always on top, switch apps and verify the level. With pinning off, Hide on blur hides Foli when focus leaves. Pinning overrides that option. In Chrome and Firefox on Windows and macOS, enter browser and video fullscreen with Foli pinned. On Mac enable WN09. Hide and reopen Foli, type a line, then click the video. Expect the note to remain above playback without switching desktops or stealing focus back.
 - [ ] WN02 **Fit height to content** defaults on. Add and remove lines, wrap text and load an image. Grow and shrink from the appropriate edge. A long note scrolls around 80% of the work area. Check reduced motion.
 - [ ] WN03 **Manual resize.** Drag an edge, type and move the window. Manual sizing pauses fitting. Fit to Content or the scan button resumes it. While fitting, click the scan button and verify the current size holds as you type. Click again to resume fitting. Ordinary reopen resumes fitting.
 - [ ] WN04 **Fit width too / Automatic Width.** Enable while fitting. Add a long visible line and shorten it. Width adapts within display limits. Disable and check that height fitting still works.
@@ -88,3 +88,5 @@ Use a temporary vault with two Markdown files named Alpha and Beta, a small imag
 0.1.0 · A03, A04 · Shared linear background opacity across frost modes and added native material opacity in the Mac helper.
 
 0.1.0 A02 - Windows uses native corners and suppresses the active accent when supported.
+
+0.1.0 · WN01, WN09 · Create the Mac scratchpad as a panel for native fullscreen Spaces. Raise a visible pinned Windows note without activating it. Use the existing Always on top and Show on all Spaces controls.
