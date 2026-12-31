@@ -59,3 +59,23 @@ After forced termination, Obsidian restored ordinary Markdown windows in additio
 - Helper `foli-mac.zip` SHA-256 `210d8869b6bbeba0e1a8bb3fa3e88a745d8f12002f8e0e73f27fc15ddfb5fffb`
 
 Record exact steps, expected behavior, actual behavior and frequency for every failure. Recheck after fixes. Stop release of an affected build for lost or overwritten notes, unexpected capture, crashes, stuck windows or input, or failed installation. A helper-only issue can be addressed separately if only the standard build ships.
+
+## Stop point and handoff · 2026-12-30, 15:59 local time
+
+**Stopped during M10, physical Hold to peek, on the helper build. Resume at M10.** The last confirmed preview opened Pattern.md for roughly 1.2 seconds and hid again. The sequence of individual modifier releases was not observed. A separate five-second shortcut sent to TextEdit through background automation produced no corresponding global event in Foli. That attempt is inconclusive, not a product failure. Do not mark the hold test passed yet.
+
+### Session closeout
+
+- The helper harness ended with the pad hidden, Fixed mode, no test bindings and context capture off. The test app quit. The temporary shortcuts below are no longer active. The moving stripe overlay and three restored test windows were removed. The personal vault and its bindings were left unchanged. A disposable TextEdit document containing “Foli sample 729” may still be open.
+- The screenshot showed the striped test background, ordinary restored Pattern and Scratchpad windows, and a timestamped pad. The managed helper pad was hidden at that time. The timestamped pad was outside the test vault. Do not count it as evidence of helper blur, a new file created by Peek, or a failed hold.
+- M09 is the confirmed release blocker. In the standard profile, one normal restart restored an unmanaged Pattern window and another reproduced two Scratchpad windows for one Markdown file. The second run reported one ordinary leaf and one Foli-managed leaf. No duplicate file or lost text was found. In the helper profile, the three restored leaves were confirmed and removed. Repeat the controlled same-file normal quit test on the helper before closing this issue.
+- M08 passed on both archives. M01–M07 have partial evidence in the table. M10 remains partial. M11 and M12 were blocked by foreground targeting. No new system permissions were granted. No plugin code was changed in this session.
+- Temporary evidence directory on the test Mac was `/private/tmp/foli-signoff.Tb0FUe`. If still available, see `s1.log` and `h1.log` for file operations, `s3.log` and `h3.log` for sizing and reload, `standard-display.log`, `standard-verify.log` and `same.log` for restart, and `liveh.log` for the helper preview. The light and dark PNGs capture editor content only. Temporary files may expire. Do not distribute these profiles.
+
+### Resume in this order
+
+1. **M10 first.** Start one isolated test vault with the same helper archive. Confirm the helper loaded and only one managed pad exists. Use a distinct existing test note titled Pattern with visible text “Foli QA · Mac helper”. Reassign Control+Option+Shift+J to Global toggle and Control+Option+Shift+K to Hold to peek if free. Confirm the managed pad is hidden before testing. Do not use the personal vault’s shortcut.
+2. From TextEdit hold Control+Option+Shift+K. Release K, then Shift, then Option, then Control. Record visibility after each release. Expect dismissal only after Control. Repeat with a quick tap, a five-second hold and a click before release. In New mode verify the file count stays unchanged. Check where the next typed character goes for M04. Separate physical observations from simulated checks.
+3. **M11 and M12.** Test app-specific notes from TextEdit and Safari twice each, then disable context mode. Restore Fixed mode. Assign Control+Option+Shift+L if free, select only the synthetic phrase, check for one append and repeat with no selection. Record permission denial without changing permissions. Clear all test bindings afterward.
+4. **Finish M01–M07.** Compare actual blur off and on over a pattern on both builds, active and inactive. Verify custom theme and accessibility overrides if available, global typing and focus, preview shortcuts, Spaces and full-screen Safari, click-through recovery, manual edge dragging and multi-display behavior. One display was available in this session. Keep unavailable hardware checks blocked.
+5. **M09 before release.** Investigate restored popout ownership. Repeat the restart criterion above on both archives, test an actual previous-version upgrade and verify unrelated popouts survive. Record build hashes and fresh evidence before changing the failure status.
